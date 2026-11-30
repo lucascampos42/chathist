@@ -14,7 +14,7 @@ Lista as sessões, mostra a transcrição e move sessões para uma lixeira recup
 ## Instalação
 
 ```sh
-git clone <repo> chathist
+git clone https://github.com/lucascampos42/chathist.git
 cd chathist
 cargo install --path .
 ```
