@@ -7,8 +7,17 @@ use super::export_snapshot;
 use crate::model::{Message, Role, Session, Source, push_text, transcript};
 
 fn db_path() -> Result<PathBuf> {
+    // OpenCode segue XDG em todas as plataformas (inclusive macOS e Windows).
+    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+        return Ok(PathBuf::from(xdg).join("opencode").join("opencode.db"));
+    }
     let base = directories::BaseDirs::new().context("diretório home não encontrado")?;
-    Ok(base.data_dir().join("opencode").join("opencode.db"))
+    Ok(base
+        .home_dir()
+        .join(".local")
+        .join("share")
+        .join("opencode")
+        .join("opencode.db"))
 }
 
 fn open_read_only() -> Result<Connection> {

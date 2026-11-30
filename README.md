@@ -1,7 +1,23 @@
 # chathist
 
-Leitor de histórico de chats locais para **OpenCode**, **Claude Code**, **Codex** e **Antigravity**.
+Leitor de histórico de chats locais para **OpenCode**, **Claude Code**, **Codex**, **Goose** e **Antigravity**.
 Lista as sessões, mostra a transcrição e move sessões para uma lixeira recuperável.
+
+## Requisitos
+
+- Rust 1.85+ (edition 2024)
+- Linux, macOS ou Windows com OpenGL (interface em `egui`/`eframe`)
+- No Linux, as bibliotecas de janela do `eframe` (X11/Wayland, `libxkbcommon`)
+- No Windows, toolchain MSVC (Build Tools do Visual Studio) ou GNU
+- O SQLite vem do `rusqlite`; não precisa de instalação à parte
+
+## Instalação
+
+```sh
+git clone <repo> chathist
+cd chathist
+cargo install --path .
+```
 
 ## Uso
 
@@ -16,6 +32,15 @@ cargo run -- --list                 # uma linha por sessão (tsv)
 cargo run -- --dump opencode/<id>   # transcrição completa no stdout
 ```
 
+A chave do `--dump` é `<app>/<id>`, com `<app>` em `opencode`, `claude`, `codex`,
+`goose`, `antigravity` ou `antigravity-ide` (a primeira coluna do `--list`; o id
+não aparece na listagem, use o id da sessão no app original).
+
+```sh
+# exemplo
+cargo run -- --dump claude/<id>
+```
+
 ## Onde ele lê
 
 | App | Caminho | Formato |
@@ -23,7 +48,24 @@ cargo run -- --dump opencode/<id>   # transcrição completa no stdout
 | OpenCode | `~/.local/share/opencode/opencode.db` | SQLite (`session_v2`, `session_message`, `session_part`) |
 | Claude Code | `~/.claude/projects/<projeto>/<id>.jsonl` | JSONL |
 | Codex | `~/.codex/sessions/AAAA/MM/DD/rollout-*.jsonl` (ou `$CODEX_HOME`) | JSONL |
+| Goose | `~/.local/share/goose/sessions/sessions.db` | SQLite (`sessions`, `messages`) |
 | Antigravity | `~/.gemini/antigravity/conversation_summaries.db` + `conversations/<id>.db` | SQLite |
+| Antigravity IDE | `~/.gemini/antigravity-ide/` (mesma estrutura) | SQLite |
+
+`~` é a pasta do usuário: `/home/<você>` no Linux, `/Users/<você>` no macOS,
+`C:\Users\<você>` no Windows. Os caminhos acima valem para as três plataformas,
+porque esses apps usam pastas fixas na home. Exceções:
+
+- **OpenCode** respeita `$XDG_DATA_HOME` se estiver definida;
+- **Codex** respeita `$CODEX_HOME`.
+
+A lixeira do chathist fica na pasta de dados do sistema:
+
+| Sistema | Lixeira |
+|---|---|
+| Linux | `~/.local/share/chathist/trash/` |
+| macOS | `~/Library/Application Support/chathist/trash/` |
+| Windows | `%APPDATA%\chathist\trash\` |
 
 Tudo é aberto em modo somente leitura.
 
@@ -41,6 +83,9 @@ com um botão **Copiar** (clicar na barra do comando também copia):
 | OpenCode | `cd <projeto> && opencode --session <id>` |
 | Claude Code | `cd <projeto> && claude --resume <id>` |
 | Codex | `cd <projeto> && codex resume <id>` |
+| Goose | `cd <projeto> && goose session --resume --session-id <id>` |
+
+No Windows o comando sai no formato do PowerShell (`cd '<projeto>'; claude --resume <id>`).
 
 O Antigravity não tem linha de comando para retomar uma conversa; nesse caso
 o app mostra um aviso em vez do comando.
@@ -54,7 +99,7 @@ seletor **projeto** mostra só as conversas daquele diretório. Os filtros se co
 
 Nada é apagado de verdade:
 
-1. um JSON com metadados + transcrição vai para `~/.local/share/chathist/trash/<app>/`;
+1. um JSON com metadados + transcrição vai para a lixeira (`<lixeira>/<app>/`, veja acima);
 2. o arquivo/registro original é movido ou removido.
 
 Para recuperar, abra o JSON. Para apagar de vez, remova a pasta da lixeira.
@@ -74,3 +119,23 @@ no lado direito de cada linha da lista.
 ## Estado
 
 MVP. Escopo atual: listar, filtrar por app, projeto e texto, ver transcrição, copiar o comando de reabertura, excluir uma ou várias.
+
+## Estrutura
+
+```
+src/
+├── main.rs          # CLI (--list/--dump) e interface egui
+├── model.rs         # Session, Message, Source, Role
+├── theme.rs         # tema visual
+└── sources/         # um leitor por app: listar, detalhar, mover p/ lixeira
+    ├── mod.rs
+    ├── opencode.rs
+    ├── claude.rs
+    ├── codex.rs
+    ├── goose.rs
+    └── antigravity.rs
+```
+
+## Licença
+
+Distribuído sob a licença MIT. Veja [LICENSE](LICENSE).

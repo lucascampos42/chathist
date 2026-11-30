@@ -9,13 +9,15 @@ pub enum Source {
     Codex,
     Antigravity,
     AntigravityIde,
+    Goose,
 }
 
 impl Source {
-    pub const ALL: [Source; 5] = [
+    pub const ALL: [Source; 6] = [
         Source::OpenCode,
         Source::Claude,
         Source::Codex,
+        Source::Goose,
         Source::Antigravity,
         Source::AntigravityIde,
     ];
@@ -27,6 +29,7 @@ impl Source {
             Source::Codex => "Codex",
             Source::Antigravity => "Antigravity",
             Source::AntigravityIde => "Antigravity IDE",
+            Source::Goose => "Goose",
         }
     }
 
@@ -38,6 +41,7 @@ impl Source {
             Source::Codex => "codex",
             Source::Antigravity => "antigravity",
             Source::AntigravityIde => "antigravity-ide",
+            Source::Goose => "goose",
         }
     }
 }
@@ -94,15 +98,13 @@ pub fn push_text(messages: &mut Vec<Message>, role: Role, text: &str) {
     }
     // Only assistant stream parts are fragments of one message; user and
     // system entries are separate turns and must stay separate.
-    if role == Role::Assistant {
-        if let Some(last) = messages.last_mut() {
-            if last.role == role {
+    if role == Role::Assistant
+        && let Some(last) = messages.last_mut()
+            && last.role == role {
                 last.text.push_str("\n\n");
                 last.text.push_str(text);
                 return;
             }
-        }
-    }
     messages.push(Message {
         role,
         text: text.to_string(),
@@ -198,6 +200,10 @@ impl Session {
             Source::OpenCode => format!("opencode --session {}", shell_quote(&self.id)),
             Source::Claude => format!("claude --resume {}", shell_quote(&self.id)),
             Source::Codex => format!("codex resume {}", shell_quote(&self.id)),
+            Source::Goose => format!(
+                "goose session --resume --session-id {}",
+                shell_quote(&self.id)
+            ),
             Source::Antigravity | Source::AntigravityIde => return None,
         };
 
@@ -205,7 +211,7 @@ impl Session {
         if project.is_empty() {
             Some(command)
         } else {
-            Some(format!("cd {} && {command}", shell_quote(project)))
+            Some(format!("cd {} {CHAIN} {command}", shell_quote(project)))
         }
     }
 
@@ -215,13 +221,16 @@ impl Session {
 
     /// Last path component, with the home directory shown as `~`.
     pub fn project_label(path: &str) -> String {
-        let trimmed = path.trim_end_matches('/');
-        if let Ok(home) = std::env::var("HOME") {
-            if !home.is_empty() && trimmed == home.trim_end_matches('/') {
-                return "~".to_string();
-            }
+        let is_sep = |c: char| c == '/' || c == '\\';
+        let trimmed = path.trim_end_matches(is_sep);
+        let home = directories::BaseDirs::new()
+            .map(|b| b.home_dir().to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let home = home.trim_end_matches(is_sep);
+        if !home.is_empty() && same_path(trimmed, home) {
+            return "~".to_string();
         }
-        let name = trimmed.rsplit('/').next().unwrap_or("");
+        let name = trimmed.rsplit(is_sep).next().unwrap_or("");
         if name.is_empty() {
             path.to_string()
         } else {
@@ -230,8 +239,30 @@ impl Session {
     }
 }
 
+/// Separador entre `cd` e o comando: `&&` em sh/zsh/fish/cmd; `;` no
+/// PowerShell 5 (que não aceita `&&`), terminal padrão do Windows.
+#[cfg(not(windows))]
+const CHAIN: &str = "&&";
+#[cfg(windows)]
+const CHAIN: &str = ";";
+
+/// Aspas simples funcionam em sh e PowerShell; só o escape interno muda.
 fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
+    if cfg!(windows) {
+        format!("'{}'", value.replace('\'', "''"))
+    } else {
+        format!("'{}'", value.replace('\'', "'\\''"))
+    }
+}
+
+/// Windows e macOS usam sistemas de arquivos que ignoram maiúsculas por padrão.
+fn same_path(a: &str, b: &str) -> bool {
+    if cfg!(any(windows, target_os = "macos")) {
+        let norm = |s: &str| s.replace('\\', "/").to_lowercase();
+        norm(a) == norm(b)
+    } else {
+        a == b
+    }
 }
 
 #[cfg(test)]
@@ -249,6 +280,13 @@ mod tests {
         }
     }
 
+    #[test]
+    fn labels_handle_both_separators() {
+        assert_eq!(Session::project_label("/a/b/proj/"), "proj");
+        assert_eq!(Session::project_label("C:\\Users\\x\\proj"), "proj");
+    }
+
+    #[cfg(not(windows))]
     #[test]
     fn quotes_paths_with_spaces() {
         assert_eq!(

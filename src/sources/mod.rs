@@ -1,6 +1,7 @@
 pub mod antigravity;
 pub mod claude;
 pub mod codex;
+pub mod goose;
 pub mod opencode;
 
 use std::path::PathBuf;
@@ -22,6 +23,7 @@ pub fn list_all() -> Listing {
         ("OpenCode", opencode::list()),
         ("Claude Code", claude::list()),
         ("Codex", codex::list()),
+        ("Goose", goose::list()),
         ("Antigravity", antigravity::list()),
     ] {
         match result {
@@ -39,6 +41,7 @@ pub fn detail(session: &Session) -> Result<Vec<Message>> {
         crate::model::Source::OpenCode => opencode::detail(session),
         crate::model::Source::Claude => claude::detail(session),
         crate::model::Source::Codex => codex::detail(session),
+        crate::model::Source::Goose => goose::detail(session),
         crate::model::Source::Antigravity | crate::model::Source::AntigravityIde => {
             antigravity::detail(session)
         }
@@ -54,6 +57,7 @@ pub fn trash(session: &Session) -> Result<PathBuf> {
         crate::model::Source::OpenCode => opencode::trash(session),
         crate::model::Source::Claude => claude::trash(session),
         crate::model::Source::Codex => codex::trash(session),
+        crate::model::Source::Goose => goose::trash(session),
         crate::model::Source::Antigravity | crate::model::Source::AntigravityIde => {
             antigravity::trash(session)
         }

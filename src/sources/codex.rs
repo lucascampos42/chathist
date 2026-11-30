@@ -8,11 +8,10 @@ use super::{export_snapshot, safe_name};
 use crate::model::{Message, Role, Session, Source, push_text, transcript};
 
 fn root() -> Result<PathBuf> {
-    if let Ok(custom) = std::env::var("CODEX_HOME") {
-        if !custom.trim().is_empty() {
+    if let Ok(custom) = std::env::var("CODEX_HOME")
+        && !custom.trim().is_empty() {
             return Ok(PathBuf::from(custom).join("sessions"));
         }
-    }
     let base = directories::BaseDirs::new().context("diretório home não encontrado")?;
     Ok(base.home_dir().join(".codex").join("sessions"))
 }

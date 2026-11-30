@@ -194,15 +194,14 @@ fn printable_runs(bytes: &[u8]) -> Vec<String> {
 }
 
 fn push_run(runs: &mut Vec<String>, current: &mut Vec<u8>, min: usize) {
-    if current.len() >= min {
-        if let Ok(text) = std::str::from_utf8(current) {
+    if current.len() >= min
+        && let Ok(text) = std::str::from_utf8(current) {
             let text = text.trim();
             // Require prose: filters ids, hex/base64 blobs and tool names.
             if text.len() >= min && text.contains(' ') && !text.contains('\u{FFFD}') {
                 runs.push(text.to_string());
             }
         }
-    }
     current.clear();
 }
 
@@ -273,10 +272,49 @@ fn project_from_uris(raw: &str) -> String {
     else {
         return String::new();
     };
-    first
-        .trim_start_matches("file://")
-        .trim_end_matches('/')
-        .to_string()
+    file_uri_to_path(first)
+}
+
+/// `file:///home/a%20b` → `/home/a b`; `file:///c%3A/Users/x` → `c:/Users/x`.
+fn file_uri_to_path(uri: &str) -> String {
+    let raw = uri.strip_prefix("file://").unwrap_or(uri);
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len()
+            && let Ok(b) = u8::from_str_radix(&raw[i + 1..i + 3], 16) {
+                out.push(b);
+                i += 3;
+                continue;
+            }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    let mut path = String::from_utf8_lossy(&out).into_owned();
+    // "/c:/..." → "c:/..."
+    let b = path.as_bytes();
+    if b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':' {
+        path.remove(0);
+    }
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() {
+        path
+    } else {
+        trimmed.to_string()
+    }
+}
+
+#[cfg(test)]
+mod uri_tests {
+    use super::file_uri_to_path;
+
+    #[test]
+    fn decodes_unix_and_windows() {
+        assert_eq!(file_uri_to_path("file:///home/a%20b/"), "/home/a b");
+        assert_eq!(file_uri_to_path("file:///c%3A/Users/x"), "c:/Users/x");
+        assert_eq!(file_uri_to_path("file:///"), "/");
+    }
 }
 
 fn truncate(text: &str, max: usize) -> String {

@@ -46,7 +46,7 @@ pub fn list() -> Result<Vec<Session>> {
                 .map(|d| d.as_millis() as i64)
                 .unwrap_or(0);
 
-            let preview = first_user_text(&path).unwrap_or_default();
+            let (preview, cwd) = scan_head(&path);
             out.push(Session {
                 source: Source::Claude,
                 title: if preview.is_empty() {
@@ -55,7 +55,7 @@ pub fn list() -> Result<Vec<Session>> {
                     preview.clone()
                 },
                 id,
-                project: project_name.clone(),
+                project: cwd.unwrap_or_else(|| project_name.clone()),
                 updated,
                 preview,
             });
@@ -154,17 +154,41 @@ fn project_name(dir: &Path) -> String {
     format!("/{}", name.replace('-', "/"))
 }
 
-fn first_user_text(path: &Path) -> Option<String> {
-    let file = std::fs::File::open(path).ok()?;
-    let reader = BufReader::new(file);
-
-    for line in reader.lines().take(400) {
+/// Lê o início do arquivo e devolve (primeiro texto do usuário, cwd real).
+/// O nome da pasta é uma codificação com perdas do caminho (`/`, `\\`, `.`,
+/// `:` viram `-`), então o `cwd` gravado nas linhas é preferido.
+fn scan_head(path: &Path) -> (String, Option<String>) {
+    let Ok(file) = std::fs::File::open(path) else {
+        return (String::new(), None);
+    };
+    let mut preview = None;
+    let mut cwd = None;
+    for line in BufReader::new(file).lines().take(400) {
         let Ok(line) = line else { continue };
         let Ok(value) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
+        if cwd.is_none() {
+            cwd = value
+                .get("cwd")
+                .and_then(Value::as_str)
+                .filter(|c| !c.is_empty())
+                .map(str::to_string);
+        }
+        if preview.is_none() {
+            preview = user_text(&value);
+        }
+        if preview.is_some() && cwd.is_some() {
+            break;
+        }
+    }
+    (preview.unwrap_or_default(), cwd)
+}
+
+fn user_text(value: &Value) -> Option<String> {
+    {
         if value.get("type").and_then(|t| t.as_str()) != Some("user") {
-            continue;
+            return None;
         }
         let content = value.get("message")?.get("content")?;
         let text = content
@@ -180,11 +204,10 @@ fn first_user_text(path: &Path) -> Option<String> {
             .unwrap_or_default();
         let text = text.trim();
         if text.is_empty() || text.starts_with('<') {
-            continue;
+            return None;
         }
-        return Some(truncate(text, 120));
+        Some(truncate(text, 120))
     }
-    None
 }
 
 fn truncate(text: &str, max: usize) -> String {

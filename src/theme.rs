@@ -45,6 +45,7 @@ pub fn source_color(source: Source) -> Color32 {
         Source::Codex => Color32::from_rgb(0x74, 0xb3, 0xb8),
         Source::Antigravity => Color32::from_rgb(0xa5, 0x94, 0xd6),
         Source::AntigravityIde => Color32::from_rgb(0x89, 0xa9, 0xcc),
+        Source::Goose => Color32::from_rgb(0xd8, 0xc0, 0x84),
     }
 }
 
