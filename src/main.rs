@@ -602,20 +602,11 @@ impl eframe::App for App {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui
-                                    .add(
-                                        Button::new(
-                                            RichText::new("Mover para a lixeira")
-                                                .font(theme::ui(11.5))
-                                                .color(theme::DANGER),
-                                        )
-                                        .fill(Color32::TRANSPARENT)
-                                        .stroke(Stroke::new(1.0, theme::HAIRLINE))
-                                        .corner_radius(6),
-                                    )
-                                    .on_hover_text("Atalho: Delete")
-                                    .clicked()
-                                {
+                                let mut trash = trash_button(ui);
+                                if self.confirm.is_none() {
+                                    trash = trash.on_hover_text("Mover para a lixeira (Delete)");
+                                }
+                                if trash.clicked() {
                                     ask_trash = true;
                                 }
                                 if ui
@@ -971,6 +962,66 @@ fn session_row(
         session.source.label(),
         session.updated_str()
     ))
+}
+
+fn trash_button(ui: &mut Ui) -> Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(30.0, 24.0), Sense::click());
+    let hovered = response.hovered();
+    if hovered {
+        ui.painter().rect_filled(rect, 6.0, theme::HOVER);
+    }
+    let color = if hovered { theme::DANGER } else { theme::DIM };
+    let stroke = Stroke::new(1.3, color);
+    let center = rect.center();
+    let top = center.y - 4.5;
+    let bottom = center.y + 6.5;
+
+    ui.painter().line_segment(
+        [
+            egui::pos2(center.x - 6.0, top),
+            egui::pos2(center.x + 6.0, top),
+        ],
+        stroke,
+    );
+    ui.painter().line_segment(
+        [
+            egui::pos2(center.x - 2.5, top - 2.0),
+            egui::pos2(center.x + 2.5, top - 2.0),
+        ],
+        stroke,
+    );
+    ui.painter().line_segment(
+        [
+            egui::pos2(center.x - 4.8, top + 1.5),
+            egui::pos2(center.x - 3.8, bottom),
+        ],
+        stroke,
+    );
+    ui.painter().line_segment(
+        [
+            egui::pos2(center.x + 4.8, top + 1.5),
+            egui::pos2(center.x + 3.8, bottom),
+        ],
+        stroke,
+    );
+    ui.painter().line_segment(
+        [
+            egui::pos2(center.x - 3.8, bottom),
+            egui::pos2(center.x + 3.8, bottom),
+        ],
+        stroke,
+    );
+    for offset in [-1.7, 1.7] {
+        ui.painter().line_segment(
+            [
+                egui::pos2(center.x + offset, top + 3.0),
+                egui::pos2(center.x + offset * 0.75, bottom - 1.5),
+            ],
+            stroke,
+        );
+    }
+
+    response
 }
 
 fn checkbox(ui: &mut Ui, checked: bool) {
