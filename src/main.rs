@@ -1,48 +1,26 @@
 mod model;
 mod sources;
+mod theme;
+
+use std::collections::BTreeSet;
 
 use eframe::egui;
-use model::{Session, Source};
+use egui::{
+    Align, Button, Color32, Frame, Label, Layout, Margin, Response, RichText, Sense, Stroke,
+    StrokeKind, Ui,
+};
+
+use model::{Message, Role, Session, Source};
 
 fn main() -> eframe::Result {
-    if let Some(flag) = std::env::args().nth(1) {
-        match flag.as_str() {
-            "--list" => {
-                let listing = sources::list_all();
-                for s in &listing.sessions {
-                    println!(
-                        "{}\t{}\t{}\t{}",
-                        s.source.key(),
-                        s.updated_str(),
-                        s.project,
-                        s.title_or_id()
-                    );
-                }
-                for warning in &listing.warnings {
-                    eprintln!("aviso: {warning}");
-                }
-                return Ok(());
-            }
-            "--dump" => {
-                let key = std::env::args().nth(2).unwrap_or_default();
-                let listing = sources::list_all();
-                match listing.sessions.iter().find(|s| s.key() == key) {
-                    Some(session) => match sources::detail(session) {
-                        Ok(text) => println!("{text}"),
-                        Err(err) => eprintln!("erro: {err:#}"),
-                    },
-                    None => eprintln!("sessão não encontrada: {key}"),
-                }
-                return Ok(());
-            }
-            _ => {}
-        }
+    if handle_cli() {
+        return Ok(());
     }
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([900.0, 500.0])
+            .with_inner_size([1280.0, 820.0])
+            .with_min_inner_size([900.0, 520.0])
             .with_title("chathist"),
         ..Default::default()
     };
@@ -51,10 +29,60 @@ fn main() -> eframe::Result {
         "chathist",
         options,
         Box::new(|cc| {
-            cc.egui_ctx.set_visuals(egui::Visuals::dark());
+            theme::apply(&cc.egui_ctx);
             Ok(Box::new(App::new()))
         }),
     )
+}
+
+fn handle_cli() -> bool {
+    let mut args = std::env::args().skip(1);
+    let Some(flag) = args.next() else {
+        return false;
+    };
+
+    match flag.as_str() {
+        "--list" => {
+            let listing = sources::list_all();
+            for session in &listing.sessions {
+                println!(
+                    "{}\t{}\t{}\t{}",
+                    session.source.key(),
+                    session.updated_str(),
+                    session.project,
+                    session.title_or_id()
+                );
+            }
+            for warning in &listing.warnings {
+                eprintln!("aviso: {warning}");
+            }
+            true
+        }
+        "--dump" => {
+            let key = args.next().unwrap_or_default();
+            let listing = sources::list_all();
+            match listing.sessions.iter().find(|s| s.key() == key) {
+                Some(session) => match sources::detail_text(session) {
+                    Ok(text) => println!("{text}"),
+                    Err(err) => eprintln!("erro: {err:#}"),
+                },
+                None => eprintln!("sessão não encontrada: {key}"),
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+struct Detail {
+    key: String,
+    messages: Vec<Message>,
+}
+
+#[derive(Clone)]
+enum Confirm {
+    One(String),
+    Many(Vec<String>),
 }
 
 struct App {
@@ -63,10 +91,12 @@ struct App {
     filter: String,
     enabled: Vec<Source>,
     selected: Option<String>,
-    detail_key: Option<String>,
-    detail_text: String,
+    detail: Option<Detail>,
+    hovered: Option<String>,
+    selecting: bool,
+    checked: BTreeSet<String>,
     status: String,
-    confirm: Option<String>,
+    confirm: Option<Confirm>,
 }
 
 impl App {
@@ -77,8 +107,10 @@ impl App {
             filter: String::new(),
             enabled: Source::ALL.to_vec(),
             selected: None,
-            detail_key: None,
-            detail_text: String::new(),
+            detail: None,
+            hovered: None,
+            selecting: false,
+            checked: BTreeSet::new(),
             status: String::new(),
             confirm: None,
         };
@@ -94,20 +126,39 @@ impl App {
         if let Some(key) = &self.selected {
             if !self.sessions.iter().any(|s| &s.key() == key) {
                 self.selected = None;
-                self.detail_key = None;
-                self.detail_text.clear();
+                self.detail = None;
             }
         }
+
+        let sessions = &self.sessions;
+        self.checked
+            .retain(|key| sessions.iter().any(|s| &s.key() == key));
+    }
+
+    fn ensure_detail(&mut self) {
+        let Some(key) = self.selected.clone() else {
+            self.detail = None;
+            return;
+        };
+        if self.detail.as_ref().is_some_and(|d| d.key == key) {
+            return;
+        }
+        let Some(session) = self.sessions.iter().find(|s| s.key() == key).cloned() else {
+            return;
+        };
+        let messages = sources::detail(&session).unwrap_or_else(|err| {
+            vec![Message {
+                role: Role::System,
+                text: format!("Erro ao carregar: {err:#}"),
+            }]
+        });
+        self.detail = Some(Detail { key, messages });
     }
 
     fn select(&mut self, session: &Session) {
-        let key = session.key();
-        self.selected = Some(key.clone());
-        self.detail_text = match sources::detail(session) {
-            Ok(text) => text,
-            Err(err) => format!("Erro ao carregar: {err:#}"),
-        };
-        self.detail_key = Some(key);
+        self.selected = Some(session.key());
+        self.detail = None;
+        self.status.clear();
     }
 
     fn filtered(&self) -> Vec<usize> {
@@ -126,7 +177,24 @@ impl App {
             .collect()
     }
 
-    fn trash_selected(&mut self, key: &str) {
+    fn toggle_checked(&mut self, key: String) {
+        if !self.checked.remove(&key) {
+            self.checked.insert(key);
+        }
+    }
+
+    fn check_all_visible(&mut self) {
+        for index in self.filtered() {
+            self.checked.insert(self.sessions[index].key());
+        }
+    }
+
+    fn exit_selecting(&mut self) {
+        self.selecting = false;
+        self.checked.clear();
+    }
+
+    fn trash_one(&mut self, key: &str) {
         let Some(session) = self.sessions.iter().find(|s| s.key() == key).cloned() else {
             return;
         };
@@ -135,205 +203,875 @@ impl App {
             Err(err) => format!("Falha ao remover: {err:#}"),
         };
         self.selected = None;
-        self.detail_key = None;
-        self.detail_text.clear();
+        self.detail = None;
+        self.reload();
+    }
+
+    fn trash_many(&mut self, keys: Vec<String>) {
+        // shortcut: one open/transaction per session; batch if bulk deletes get slow.
+        let mut moved = 0usize;
+        let mut failures = 0usize;
+        for key in keys {
+            let Some(session) = self.sessions.iter().find(|s| s.key() == key).cloned() else {
+                continue;
+            };
+            match sources::trash(&session) {
+                Ok(_) => moved += 1,
+                Err(_) => failures += 1,
+            }
+        }
+
+        self.status = if failures == 0 {
+            format!("{moved} conversa(s) movida(s) para a lixeira")
+        } else {
+            format!("{moved} movida(s), {failures} falha(s)")
+        };
+        self.selected = None;
+        self.detail = None;
+        self.exit_selecting();
         self.reload();
     }
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        self.ensure_detail();
         let ctx = ui.ctx().clone();
-        egui::Panel::top("toolbar").show(ui, |ui| {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                if ui.button("⟳ Recarregar").clicked() {
-                    self.reload();
-                }
-                ui.separator();
-                ui.label("Filtrar:");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.filter)
-                        .hint_text("título, projeto ou id")
-                        .desired_width(240.0),
-                );
-                ui.separator();
-                for source in Source::ALL {
-                    let mut on = self.enabled.contains(&source);
-                    if ui.checkbox(&mut on, source.label()).changed() {
-                        if on {
-                            self.enabled.push(source);
-                        } else {
-                            self.enabled.retain(|s| *s != source);
-                        }
-                    }
-                }
-            });
-            ui.add_space(4.0);
-        });
 
-        egui::Panel::bottom("status").show(ui, |ui| {
-            ui.add_space(2.0);
-            ui.horizontal(|ui| {
-                let total = self.sessions.len();
-                let visible = self.filtered().len();
-                ui.label(format!("{visible}/{total} sessões"));
-                if !self.status.is_empty() {
-                    ui.separator();
-                    ui.label(&self.status);
-                }
+        if self.confirm.is_none()
+            && self.selecting
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        {
+            self.exit_selecting();
+        }
+
+        let mut select_now: Option<usize> = None;
+        let mut hover_now: Option<String> = None;
+        let mut toggle_now: Option<String> = None;
+
+        egui::Panel::top("header")
+            .exact_size(64.0)
+            .frame(Frame::new().fill(theme::BG).inner_margin(Margin::ZERO))
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.add_space(22.0);
+                    ui.label(
+                        RichText::new("chathist")
+                            .font(theme::display(23.0))
+                            .color(theme::TEXT),
+                    );
+                    ui.add_space(10.0);
+                    ui.label(
+                        RichText::new("arquivo local de conversas")
+                            .font(theme::ui(11.0))
+                            .color(theme::FAINT),
+                    );
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add_space(22.0);
+                        if ui
+                            .add(
+                                Button::new(
+                                    RichText::new("Atualizar")
+                                        .font(theme::ui(12.0))
+                                        .color(theme::DIM),
+                                )
+                                .frame(false),
+                            )
+                            .clicked()
+                        {
+                            self.reload();
+                        }
+                        ui.add_space(10.0);
+                        Frame::new()
+                            .fill(theme::PANEL)
+                            .stroke(Stroke::new(1.0, theme::HAIRLINE))
+                            .corner_radius(8)
+                            .inner_margin(Margin::symmetric(10, 4))
+                            .show(ui, |ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.filter)
+                                        .hint_text(RichText::new("Buscar…").color(theme::FAINT))
+                                        .font(theme::ui(13.0))
+                                        .text_color(theme::TEXT)
+                                        .desired_width(230.0)
+                                        .frame(Frame::NONE)
+                                        .margin(Margin::ZERO),
+                                );
+                            });
+                    });
+                });
+
+                let rect = ui.max_rect();
+                ui.painter().hline(
+                    rect.x_range(),
+                    rect.bottom(),
+                    Stroke::new(1.0, theme::HAIRLINE),
+                );
             });
-            if !self.warnings.is_empty() {
-                egui::CollapsingHeader::new(format!("{} aviso(s)", self.warnings.len()))
-                    .show(ui, |ui| {
-                        for warning in &self.warnings {
-                            ui.label(egui::RichText::new(warning).small().color(egui::Color32::YELLOW));
+
+        egui::Panel::bottom("status")
+            .exact_size(30.0)
+            .frame(Frame::new().fill(theme::PANEL).inner_margin(Margin::ZERO))
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.add_space(22.0);
+                    let total = self.sessions.len();
+                    let visible = self.filtered().len();
+                    ui.label(
+                        RichText::new(format!("{visible} de {total} conversas"))
+                            .font(theme::mono(10.5))
+                            .color(theme::FAINT),
+                    );
+                    if !self.status.is_empty() {
+                        ui.add_space(12.0);
+                        ui.label(
+                            RichText::new(&self.status)
+                                .font(theme::ui(11.0))
+                                .color(theme::DIM),
+                        );
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add_space(22.0);
+                        if !self.warnings.is_empty() {
+                            ui.add(
+                                Label::new(
+                                    RichText::new(format!(
+                                        "{} fonte(s) com aviso",
+                                        self.warnings.len()
+                                    ))
+                                    .font(theme::ui(11.0))
+                                    .color(theme::ACCENT),
+                                )
+                                .sense(Sense::hover()),
+                            )
+                            .on_hover_text(self.warnings.join("\n"));
                         }
                     });
-            }
-            ui.add_space(2.0);
-        });
-
-        let filtered = self.filtered();
-        let mut clicked: Option<usize> = None;
+                });
+                let rect = ui.max_rect();
+                ui.painter().hline(
+                    rect.x_range(),
+                    rect.top(),
+                    Stroke::new(1.0, theme::HAIRLINE),
+                );
+            });
 
         egui::Panel::left("list")
             .resizable(true)
-            .default_size(430.0)
+            .default_size(392.0)
+            .min_size(320.0)
+            .max_size(540.0)
+            .frame(Frame::new().fill(theme::PANEL).inner_margin(Margin::ZERO))
             .show(ui, |ui| {
+                Frame::new()
+                    .inner_margin(Margin {
+                        left: 20,
+                        right: 20,
+                        top: 14,
+                        bottom: 12,
+                    })
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("Conversas")
+                                    .font(theme::ui(11.0))
+                                    .color(theme::FAINT),
+                            );
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(format!("{}", self.filtered().len()))
+                                    .font(theme::mono(10.0))
+                                    .color(theme::FAINT),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let label = if self.selecting {
+                                    "Cancelar"
+                                } else {
+                                    "Selecionar"
+                                };
+                                let color = if self.selecting {
+                                    theme::ACCENT
+                                } else {
+                                    theme::FAINT
+                                };
+                                if ui
+                                    .add(
+                                        Button::new(
+                                            RichText::new(label).font(theme::ui(11.0)).color(color),
+                                        )
+                                        .frame(false),
+                                    )
+                                    .on_hover_text("Excluir várias conversas de uma vez")
+                                    .clicked()
+                                {
+                                    if self.selecting {
+                                        self.exit_selecting();
+                                    } else {
+                                        self.selecting = true;
+                                    }
+                                }
+                            });
+                        });
+
+                        if self.selecting {
+                            ui.add_space(8.0);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(format!("{} selecionada(s)", self.checked.len()))
+                                        .font(theme::ui(11.0))
+                                        .color(if self.checked.is_empty() {
+                                            theme::FAINT
+                                        } else {
+                                            theme::ACCENT
+                                        }),
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    let can_delete = !self.checked.is_empty();
+                                    let delete = Button::new(
+                                        RichText::new("Excluir").font(theme::ui(11.0)).color(
+                                            if can_delete {
+                                                theme::DANGER
+                                            } else {
+                                                theme::FAINT
+                                            },
+                                        ),
+                                    )
+                                    .frame(false);
+                                    if ui.add_enabled(can_delete, delete).clicked() {
+                                        self.confirm = Some(Confirm::Many(
+                                            self.checked.iter().cloned().collect(),
+                                        ));
+                                    }
+                                    ui.add_space(2.0);
+                                    if ui
+                                        .add(
+                                            Button::new(
+                                                RichText::new("Todas")
+                                                    .font(theme::ui(11.0))
+                                                    .color(theme::FAINT),
+                                            )
+                                            .frame(false),
+                                        )
+                                        .on_hover_text("Selecionar as conversas visíveis")
+                                        .clicked()
+                                    {
+                                        self.check_all_visible();
+                                    }
+                                    ui.add_space(2.0);
+                                    if ui
+                                        .add_enabled(
+                                            !self.checked.is_empty(),
+                                            Button::new(
+                                                RichText::new("Limpar")
+                                                    .font(theme::ui(11.0))
+                                                    .color(theme::FAINT),
+                                            )
+                                            .frame(false),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.checked.clear();
+                                    }
+                                });
+                            });
+                        }
+
+                        ui.add_space(10.0);
+                        ui.horizontal_wrapped(|ui| {
+                            for source in Source::ALL {
+                                let count =
+                                    self.sessions.iter().filter(|s| s.source == source).count();
+                                if count == 0 {
+                                    continue;
+                                }
+                                let active = self.enabled.contains(&source);
+                                if chip(ui, source, active).clicked() {
+                                    if active {
+                                        self.enabled.retain(|s| *s != source);
+                                    } else {
+                                        self.enabled.push(source);
+                                    }
+                                }
+                            }
+                        });
+                    });
+
+                let top = ui.cursor().top();
+                ui.painter().hline(
+                    ui.max_rect().x_range(),
+                    top,
+                    Stroke::new(1.0, theme::HAIRLINE),
+                );
+
+                let filtered = self.filtered();
+                if filtered.is_empty() {
+                    ui.add_space(40.0);
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            RichText::new("Nada encontrado")
+                                .font(theme::display(18.0))
+                                .color(theme::DIM),
+                        );
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new("Ajuste a busca ou os filtros de app.")
+                                .font(theme::ui(12.0))
+                                .color(theme::FAINT),
+                        );
+                    });
+                    return;
+                }
+
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         for index in filtered {
                             let session = &self.sessions[index];
-                            let selected = self.selected.as_deref() == Some(session.key().as_str());
-                            let label = format!(
-                                "{}\n{}  ·  {}",
-                                session.title_or_id(),
-                                session.source.label(),
-                                session.updated_str()
-                            );
-                            if ui.selectable_label(selected, label).clicked() {
-                                clicked = Some(index);
+                            let key = session.key();
+                            let selected = self.selected.as_deref() == Some(key.as_str());
+                            let hovered = self.hovered.as_deref() == Some(key.as_str());
+                            let check = self.selecting.then(|| self.checked.contains(&key));
+                            let response = session_row(ui, session, selected, hovered, check);
+                            if response.clicked() {
+                                if self.selecting {
+                                    toggle_now = Some(key.clone());
+                                } else {
+                                    select_now = Some(index);
+                                }
+                            }
+                            if response.hovered() {
+                                hover_now = Some(key);
                             }
                         }
                     });
+
+                let rect = ui.max_rect();
+                ui.painter().vline(
+                    rect.right(),
+                    rect.y_range(),
+                    Stroke::new(1.0, theme::HAIRLINE),
+                );
             });
 
-        if let Some(index) = clicked {
+        self.hovered = hover_now;
+        if let Some(key) = toggle_now {
+            self.toggle_checked(key);
+        }
+        if let Some(index) = select_now {
             let session = self.sessions[index].clone();
             self.select(&session);
         }
 
-        let selected_session = self
+        let selected = self
             .selected
             .as_ref()
             .and_then(|key| self.sessions.iter().find(|s| &s.key() == key).cloned());
 
-        let mut request_trash = false;
-        let mut request_reload_detail = false;
+        let mut reload_detail = false;
+        let mut ask_trash = false;
 
-        egui::CentralPanel::default().show(ui, |ui| {
-            let Some(session) = &selected_session else {
-                ui.centered_and_justified(|ui| {
-                    ui.label("Selecione uma sessão à esquerda.");
-                });
-                return;
-            };
+        egui::CentralPanel::default()
+            .frame(Frame::new().fill(theme::BG).inner_margin(Margin::ZERO))
+            .show(ui, |ui| {
+                let Some(session) = &selected else {
+                    empty_detail(ui);
+                    return;
+                };
 
-            ui.heading(session.title_or_id());
-            ui.label(
-                egui::RichText::new(format!(
-                    "{}  ·  {}  ·  {}",
-                    session.source.label(),
-                    session.updated_str(),
-                    session.id
-                ))
-                .small()
-                .weak(),
-            );
-            if !session.project.is_empty() {
-                ui.label(egui::RichText::new(&session.project).small().weak());
-            }
-            if session.size > 0 {
-                ui.label(
-                    egui::RichText::new(format!("{:.1} KB", session.size as f64 / 1024.0))
-                        .small()
-                        .weak(),
+                Frame::new()
+                    .inner_margin(Margin {
+                        left: 34,
+                        right: 34,
+                        top: 20,
+                        bottom: 18,
+                    })
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui
+                                    .add(
+                                        Button::new(
+                                            RichText::new("Mover para a lixeira")
+                                                .font(theme::ui(11.5))
+                                                .color(theme::DANGER),
+                                        )
+                                        .fill(Color32::TRANSPARENT)
+                                        .stroke(Stroke::new(1.0, theme::HAIRLINE))
+                                        .corner_radius(6),
+                                    )
+                                    .clicked()
+                                {
+                                    ask_trash = true;
+                                }
+                                if ui
+                                    .add(
+                                        Button::new(
+                                            RichText::new("Recarregar")
+                                                .font(theme::ui(11.5))
+                                                .color(theme::DIM),
+                                        )
+                                        .frame(false),
+                                    )
+                                    .clicked()
+                                {
+                                    reload_detail = true;
+                                }
+                            });
+                        });
+
+                        ui.add_space(10.0);
+                        ui.add(
+                            Label::new(
+                                RichText::new(session.title_or_id())
+                                    .font(theme::display(25.0))
+                                    .color(theme::TEXT),
+                            )
+                            .wrap(),
+                        );
+                        if !session.project.is_empty() {
+                            ui.add_space(4.0);
+                            ui.add(
+                                Label::new(
+                                    RichText::new(&session.project)
+                                        .font(theme::mono(10.5))
+                                        .color(theme::FAINT),
+                                )
+                                .truncate(),
+                            );
+                        }
+
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            let color = theme::source_color(session.source);
+                            let (rect, _) =
+                                ui.allocate_exact_size(egui::vec2(6.0, 6.0), Sense::hover());
+                            ui.painter().circle_filled(rect.center(), 3.0, color);
+                            ui.label(
+                                RichText::new(session.source.label())
+                                    .font(theme::ui(11.0))
+                                    .color(color),
+                            );
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(session.updated_short())
+                                    .font(theme::ui(11.0))
+                                    .color(theme::DIM),
+                            );
+                            ui.add_space(4.0);
+                            ui.add(
+                                Label::new(
+                                    RichText::new(&session.id)
+                                        .font(theme::mono(10.0))
+                                        .color(theme::FAINT),
+                                )
+                                .truncate(),
+                            );
+                        });
+                    });
+
+                let rect = ui.max_rect();
+                ui.painter().hline(
+                    rect.x_range(),
+                    rect.top(),
+                    Stroke::new(1.0, theme::HAIRLINE),
                 );
-            }
 
-            ui.horizontal(|ui| {
-                if ui.button("⟳ Recarregar transcrição").clicked() {
-                    request_reload_detail = true;
-                }
-                if ui
-                    .button(egui::RichText::new("🗑 Mover para a lixeira").color(egui::Color32::LIGHT_RED))
-                    .clicked()
-                {
-                    request_trash = true;
-                }
-            });
-            ui.separator();
-
-            if self.detail_key.as_deref() != Some(session.key().as_str()) {
-                ui.label("(selecione novamente para carregar)");
-            } else {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(&self.detail_text).monospace(),
-                            )
-                            .selectable(true),
-                        );
+                        let pad = 34.0;
+                        let max_width = 760.0;
+                        let extra = ((ui.available_width() - max_width - pad * 2.0) / 2.0).max(0.0);
+                        ui.horizontal_top(|ui| {
+                            ui.add_space(pad + extra);
+                            ui.vertical(|ui| {
+                                ui.set_max_width(max_width);
+                                ui.add_space(18.0);
+                                match &self.detail {
+                                    Some(detail) if detail.key == session.key() => {
+                                        transcript_ui(ui, &detail.messages);
+                                    }
+                                    _ => {
+                                        ui.label(
+                                            RichText::new("Carregando…")
+                                                .font(theme::ui(12.0))
+                                                .color(theme::FAINT),
+                                        );
+                                    }
+                                }
+                                ui.add_space(48.0);
+                            });
+                        });
                     });
-            }
-        });
+            });
 
-        if request_reload_detail {
-            if let Some(session) = &selected_session {
-                self.select(session);
+        if reload_detail {
+            self.detail = None;
+        }
+        if ask_trash {
+            if let Some(key) = &self.selected {
+                self.confirm = Some(Confirm::One(key.clone()));
             }
         }
 
-        if request_trash {
-            self.confirm = self.selected.clone();
-        }
+        if let Some(confirm) = self.confirm.clone() {
+            let (heading, lines, extra, keys) = match &confirm {
+                Confirm::One(key) => {
+                    let title = self
+                        .sessions
+                        .iter()
+                        .find(|s| s.key() == *key)
+                        .map(|s| s.title_or_id().to_string())
+                        .unwrap_or_default();
+                    (
+                        "Mover para a lixeira?".to_string(),
+                        vec![title],
+                        None,
+                        vec![key.clone()],
+                    )
+                }
+                Confirm::Many(keys) => {
+                    let lines: Vec<String> = keys
+                        .iter()
+                        .take(4)
+                        .filter_map(|key| {
+                            self.sessions
+                                .iter()
+                                .find(|s| &s.key() == key)
+                                .map(|s| s.title_or_id().to_string())
+                        })
+                        .collect();
+                    let extra =
+                        (keys.len() > 4).then(|| format!("e mais {} conversa(s)", keys.len() - 4));
+                    (
+                        format!("Mover {} conversas para a lixeira?", keys.len()),
+                        lines,
+                        extra,
+                        keys.clone(),
+                    )
+                }
+            };
+            let mut decision: Option<bool> = None;
 
-        if let Some(key) = self.confirm.clone() {
-            let title = self
-                .sessions
-                .iter()
-                .find(|s| s.key() == key)
-                .map(|s| s.title_or_id().to_string())
-                .unwrap_or_default();
-
-            egui::Window::new("Mover para a lixeira?")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            egui::Modal::new(egui::Id::unique("trash-confirm"))
+                .frame(
+                    Frame::new()
+                        .fill(theme::RAISED)
+                        .stroke(Stroke::new(1.0, theme::HAIRLINE))
+                        .corner_radius(14)
+                        .inner_margin(Margin::same(22)),
+                )
                 .show(&ctx, |ui| {
-                    ui.label(format!(
-                        "A sessão será exportada como JSON em ~/.local/share/chathist/trash\n\
-                         e removida do app original.\n\
-                         Feche o app original antes de confirmar.\n\n{title}"
-                    ));
+                    ui.set_width(400.0);
+                    ui.label(
+                        RichText::new(&heading)
+                            .font(theme::display(20.0))
+                            .color(theme::TEXT),
+                    );
+                    ui.add_space(10.0);
+                    for line in &lines {
+                        ui.add(
+                            Label::new(
+                                RichText::new(line).font(theme::ui(13.0)).color(theme::TEXT),
+                            )
+                            .truncate(),
+                        );
+                        ui.add_space(2.0);
+                    }
+                    if let Some(extra) = &extra {
+                        ui.add_space(2.0);
+                        ui.label(
+                            RichText::new(extra)
+                                .font(theme::ui(12.0))
+                                .color(theme::FAINT),
+                        );
+                    }
                     ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(
+                            "As conversas são exportadas para ~/.local/share/chathist/trash \
+                             e removidas do app original. Feche o app original antes de confirmar.",
+                        )
+                        .font(theme::ui(12.0))
+                        .color(theme::DIM),
+                    );
+                    ui.add_space(18.0);
                     ui.horizontal(|ui| {
-                        if ui.button("Cancelar").clicked() {
-                            self.confirm = None;
-                        }
                         if ui
-                            .button(egui::RichText::new("Mover").color(egui::Color32::LIGHT_RED))
+                            .add(
+                                Button::new(
+                                    RichText::new("Cancelar")
+                                        .font(theme::ui(12.5))
+                                        .color(theme::DIM),
+                                )
+                                .fill(Color32::TRANSPARENT)
+                                .stroke(Stroke::new(1.0, theme::HAIRLINE))
+                                .corner_radius(7),
+                            )
                             .clicked()
                         {
-                            self.confirm = None;
-                            self.trash_selected(&key);
+                            decision = Some(false);
+                        }
+                        if ui
+                            .add(
+                                Button::new(
+                                    RichText::new("Mover")
+                                        .font(theme::ui(12.5))
+                                        .color(theme::BG),
+                                )
+                                .fill(theme::DANGER)
+                                .stroke(Stroke::NONE)
+                                .corner_radius(7),
+                            )
+                            .clicked()
+                        {
+                            decision = Some(true);
                         }
                     });
                 });
+
+            if let Some(confirmed) = decision {
+                self.confirm = None;
+                if confirmed {
+                    if keys.len() == 1 {
+                        self.trash_one(&keys[0]);
+                    } else {
+                        self.trash_many(keys);
+                    }
+                }
+            }
         }
     }
+}
+
+fn chip(ui: &mut Ui, source: Source, active: bool) -> Response {
+    let color = theme::source_color(source);
+    let text_color = if active { color } else { theme::FAINT };
+    let fill = if active {
+        Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 24)
+    } else {
+        Color32::TRANSPARENT
+    };
+    ui.add(
+        Button::new(
+            RichText::new(source.label())
+                .font(theme::ui(11.0))
+                .color(text_color),
+        )
+        .fill(fill)
+        .stroke(Stroke::NONE)
+        .corner_radius(20)
+        .min_size(egui::vec2(0.0, 22.0)),
+    )
+}
+
+fn session_row(
+    ui: &mut Ui,
+    session: &Session,
+    selected: bool,
+    hovered: bool,
+    check: Option<bool>,
+) -> Response {
+    let highlighted = selected || check == Some(true);
+    let fill = if highlighted {
+        theme::RAISED
+    } else if hovered {
+        theme::HOVER
+    } else {
+        Color32::TRANSPARENT
+    };
+
+    let response = Frame::new()
+        .fill(fill)
+        .inner_margin(Margin {
+            left: 20,
+            right: 20,
+            top: 11,
+            bottom: 11,
+        })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                if let Some(checked) = check {
+                    checkbox(ui, checked);
+                }
+                ui.add(
+                    Label::new(
+                        RichText::new(session.title_or_id())
+                            .font(theme::ui(13.0))
+                            .color(theme::TEXT),
+                    )
+                    .truncate(),
+                );
+            });
+            ui.add_space(3.0);
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(6.0, 6.0), Sense::hover());
+                ui.painter()
+                    .circle_filled(rect.center(), 2.5, theme::source_color(session.source));
+                let reserve = 74.0;
+                let width = (ui.available_width() - reserve).max(60.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(width, 14.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.add(
+                            Label::new(
+                                RichText::new(session.project_name())
+                                    .font(theme::mono(10.0))
+                                    .color(theme::FAINT),
+                            )
+                            .truncate(),
+                        );
+                    },
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add(Label::new(
+                        RichText::new(session.updated_short())
+                            .font(theme::mono(10.0))
+                            .color(theme::FAINT),
+                    ));
+                });
+            });
+        })
+        .response;
+
+    if highlighted {
+        let rect = response.rect;
+        ui.painter().rect_filled(
+            egui::Rect::from_min_size(rect.left_top(), egui::vec2(2.0, rect.height())),
+            0,
+            theme::ACCENT,
+        );
+    }
+
+    ui.painter().hline(
+        response.rect.x_range(),
+        response.rect.bottom(),
+        Stroke::new(1.0, Color32::from_rgba_unmultiplied(0x23, 0x28, 0x31, 150)),
+    );
+
+    response.interact(Sense::click()).on_hover_text(format!(
+        "{}\n{}",
+        session.source.label(),
+        session.updated_str()
+    ))
+}
+
+fn checkbox(ui: &mut Ui, checked: bool) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
+    let stroke_color = if checked { theme::ACCENT } else { theme::FAINT };
+    ui.painter().rect(
+        rect,
+        3.0,
+        if checked {
+            theme::ACCENT
+        } else {
+            Color32::TRANSPARENT
+        },
+        Stroke::new(1.0, stroke_color),
+        StrokeKind::Inside,
+    );
+    if checked {
+        let center = rect.center();
+        ui.painter().add(egui::Shape::line(
+            vec![
+                egui::pos2(rect.left() + 3.5, center.y),
+                egui::pos2(center.x - 1.0, rect.bottom() - 3.5),
+                egui::pos2(rect.right() - 3.0, rect.top() + 3.5),
+            ],
+            Stroke::new(1.6, theme::BG),
+        ));
+    }
+}
+
+fn empty_detail(ui: &mut Ui) {
+    let rect = ui.max_rect();
+    let center = rect.center();
+    ui.painter().text(
+        egui::pos2(center.x, center.y - 16.0),
+        egui::Align2::CENTER_CENTER,
+        "Escolha uma conversa",
+        theme::display(22.0),
+        theme::DIM,
+    );
+    ui.painter().text(
+        egui::pos2(center.x, center.y + 14.0),
+        egui::Align2::CENTER_CENTER,
+        "OpenCode, Claude Code e Antigravity, num só lugar.",
+        theme::ui(12.0),
+        theme::FAINT,
+    );
+}
+
+fn transcript_ui(ui: &mut Ui, messages: &[Message]) {
+    if messages.is_empty() {
+        ui.label(
+            RichText::new("Sem texto recuperável nesta conversa.")
+                .font(theme::ui(12.0))
+                .color(theme::FAINT),
+        );
+        return;
+    }
+
+    let mut previous: Option<Role> = None;
+
+    for message in messages {
+        if message.role == Role::Tool {
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(format!("⚙ {}", message.text))
+                    .font(theme::mono(10.5))
+                    .color(theme::FAINT),
+            );
+            previous = None;
+            continue;
+        }
+
+        let repeated = previous == Some(message.role);
+        ui.add_space(if repeated { 8.0 } else { 18.0 });
+        if !repeated {
+            ui.label(
+                RichText::new(message.role.label())
+                    .font(theme::ui(10.5))
+                    .color(theme::role_color(message.role)),
+            );
+            ui.add_space(4.0);
+        }
+
+        if message.role == Role::User {
+            Frame::new()
+                .fill(theme::RAISED)
+                .corner_radius(10)
+                .inner_margin(Margin::symmetric(14, 11))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.add(Label::new(body_job(&message.text, 14.0, theme::TEXT)).wrap());
+                });
+        } else {
+            let color = if message.role == Role::System {
+                theme::DIM
+            } else {
+                theme::TEXT
+            };
+            ui.add(Label::new(body_job(&message.text, 14.0, color)).wrap());
+        }
+        previous = Some(message.role);
+    }
+}
+
+fn body_job(text: &str, size: f32, color: Color32) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    job.append(
+        text,
+        0.0,
+        egui::TextFormat {
+            font_id: theme::ui(size),
+            color,
+            line_height: Some(size * 1.6),
+            ..Default::default()
+        },
+    );
+    job
 }

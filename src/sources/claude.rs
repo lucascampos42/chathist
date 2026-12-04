@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use serde_json::Value;
 
 use super::{export_snapshot, safe_name};
-use crate::model::{Session, Source};
+use crate::model::{Message, Role, Session, Source, push_text, transcript};
 
 fn root() -> Result<PathBuf> {
     let base = directories::BaseDirs::new().context("diretório home não encontrado")?;
@@ -31,7 +31,11 @@ pub fn list() -> Result<Vec<Session>> {
             if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
                 continue;
             }
-            let Some(id) = path.file_stem().and_then(|e| e.to_str()).map(str::to_string) else {
+            let Some(id) = path
+                .file_stem()
+                .and_then(|e| e.to_str())
+                .map(str::to_string)
+            else {
                 continue;
             };
             let Ok(meta) = file.metadata() else { continue };
@@ -45,11 +49,14 @@ pub fn list() -> Result<Vec<Session>> {
             let preview = first_user_text(&path).unwrap_or_default();
             out.push(Session {
                 source: Source::Claude,
-                title: if preview.is_empty() { id.clone() } else { preview.clone() },
+                title: if preview.is_empty() {
+                    id.clone()
+                } else {
+                    preview.clone()
+                },
                 id,
                 project: project_name.clone(),
                 updated,
-                size: meta.len(),
                 preview,
             });
         }
@@ -57,44 +64,59 @@ pub fn list() -> Result<Vec<Session>> {
     Ok(out)
 }
 
-pub fn detail(session: &Session) -> Result<String> {
-    let path = find_file(&session)?;
+pub fn detail(session: &Session) -> Result<Vec<Message>> {
+    let path = find_file(session)?;
     let file = std::fs::File::open(&path).with_context(|| format!("abrir {}", path.display()))?;
     let reader = BufReader::new(file);
 
-    let mut out = String::new();
-    let mut last_role = String::new();
-
+    let mut out = Vec::new();
     for line in reader.lines() {
         let Ok(line) = line else { continue };
         let Ok(value) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
-        let role = value.get("type").and_then(|t| t.as_str()).unwrap_or("");
-        if role != "user" && role != "assistant" {
-            continue;
-        }
-        let Some(text) = message_text(&value) else {
+        let kind = value.get("type").and_then(|t| t.as_str()).unwrap_or("");
+        let Some(content) = value.get("message").and_then(|m| m.get("content")) else {
             continue;
         };
-        let text = text.trim();
-        if text.is_empty() {
-            continue;
+        match kind {
+            "user" => collect_blocks(&mut out, Role::User, content),
+            "assistant" => collect_blocks(&mut out, Role::Assistant, content),
+            _ => {}
         }
-        if last_role != role {
-            out.push_str(&format!("\n## {}\n", role.to_uppercase()));
-            last_role = role.to_string();
-        }
-        out.push_str(text);
-        out.push_str("\n");
     }
     Ok(out)
 }
 
+fn collect_blocks(out: &mut Vec<Message>, role: Role, content: &Value) {
+    if let Some(text) = content.as_str() {
+        push_text(out, role, text);
+        return;
+    }
+    let Some(blocks) = content.as_array() else {
+        return;
+    };
+    for block in blocks {
+        match block.get("type").and_then(|t| t.as_str()) {
+            Some("text") => push_text(
+                out,
+                role,
+                block.get("text").and_then(|t| t.as_str()).unwrap_or(""),
+            ),
+            Some("tool_use") => push_text(
+                out,
+                Role::Tool,
+                block.get("name").and_then(|n| n.as_str()).unwrap_or("tool"),
+            ),
+            _ => {}
+        }
+    }
+}
+
 pub fn trash(session: &Session) -> Result<PathBuf> {
     let source = find_file(session)?;
-    let transcript = detail(session).unwrap_or_default();
-    let snapshot = export_snapshot(session, &transcript)?;
+    let messages = detail(session).unwrap_or_default();
+    let snapshot = export_snapshot(session, &transcript(&messages))?;
 
     let dir = super::trash_root()?.join(Source::Claude.key());
     std::fs::create_dir_all(&dir)?;
@@ -129,8 +151,7 @@ fn project_name(dir: &Path) -> String {
         .and_then(|n| n.to_str())
         .unwrap_or("")
         .trim_start_matches('-');
-    let path = format!("/{}", name.replace('-', "/"));
-    path
+    format!("/{}", name.replace('-', "/"))
 }
 
 fn first_user_text(path: &Path) -> Option<String> {
@@ -145,9 +166,18 @@ fn first_user_text(path: &Path) -> Option<String> {
         if value.get("type").and_then(|t| t.as_str()) != Some("user") {
             continue;
         }
-        let Some(text) = message_text(&value) else {
-            continue;
-        };
+        let content = value.get("message")?.get("content")?;
+        let text = content
+            .as_str()
+            .map(str::to_string)
+            .or_else(|| {
+                content.as_array()?.iter().find_map(|block| {
+                    (block.get("type")?.as_str()? == "text")
+                        .then(|| block.get("text")?.as_str().map(str::to_string))
+                        .flatten()
+                })
+            })
+            .unwrap_or_default();
         let text = text.trim();
         if text.is_empty() || text.starts_with('<') {
             continue;
@@ -155,24 +185,6 @@ fn first_user_text(path: &Path) -> Option<String> {
         return Some(truncate(text, 120));
     }
     None
-}
-
-fn message_text(value: &Value) -> Option<String> {
-    let content = value.get("message")?.get("content")?;
-    if let Some(text) = content.as_str() {
-        return Some(text.to_string());
-    }
-    let blocks = content.as_array()?;
-    let mut out = String::new();
-    for block in blocks {
-        if block.get("type").and_then(|t| t.as_str()) == Some("text") {
-            if let Some(text) = block.get("text").and_then(|t| t.as_str()) {
-                out.push_str(text);
-                out.push('\n');
-            }
-        }
-    }
-    if out.is_empty() { None } else { Some(out) }
 }
 
 fn truncate(text: &str, max: usize) -> String {

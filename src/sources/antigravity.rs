@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use rusqlite::{Connection, OpenFlags};
 
 use super::{export_snapshot, safe_name};
-use crate::model::{Session, Source};
+use crate::model::{Message, Role, Session, Source, transcript};
 
 /// Both Antigravity apps share the same on-disk layout.
 fn stores() -> Vec<(Source, PathBuf)> {
@@ -45,8 +45,7 @@ pub fn list() -> Result<Vec<Session>> {
                     COALESCE(title, ''),
                     COALESCE(preview, ''),
                     COALESCE(workspace_uris, ''),
-                    COALESCE(last_modified_time, ''),
-                    COALESCE(step_count, 0)
+                    COALESCE(last_modified_time, '')
                FROM conversation_summaries
               ORDER BY last_modified_time DESC",
         )?;
@@ -57,26 +56,25 @@ pub fn list() -> Result<Vec<Session>> {
             let preview: String = row.get(2)?;
             let workspace: String = row.get(3)?;
             let updated: String = row.get(4)?;
-            let steps: i64 = row.get(5)?;
 
+            let preview = preview.trim().to_string();
             let title = if title.trim().is_empty() {
-                truncate(preview.trim(), 120)
+                if preview.is_empty() {
+                    format!("conversa {}", &id[..id.len().min(8)])
+                } else {
+                    truncate(&preview, 120)
+                }
             } else {
                 title
             };
 
             Ok(Session {
                 source,
-                title: if steps > 0 {
-                    format!("{title}  ({steps} passos)")
-                } else {
-                    title
-                },
+                title,
                 id,
                 project: project_from_uris(&workspace),
                 updated: parse_timestamp(&updated),
-                size: 0,
-                preview: preview.trim().to_string(),
+                preview,
             })
         })?;
 
@@ -88,20 +86,23 @@ pub fn list() -> Result<Vec<Session>> {
     Ok(out)
 }
 
-pub fn detail(session: &Session) -> Result<String> {
+pub fn detail(session: &Session) -> Result<Vec<Message>> {
     let store = store_for(session.source)?;
-    let mut out = fts_text(&store, &session.id)?;
+    let mut out = fts_messages(&store, &session.id)?;
 
-    if out.trim().is_empty() {
-        out = raw_text(&store, &session.id).unwrap_or_default();
+    if out.is_empty() {
+        out = raw_messages(&store, &session.id).unwrap_or_default();
     }
-    if out.trim().is_empty() {
-        out = session.preview.clone();
+    if out.is_empty() && !session.preview.is_empty() {
+        out.push(Message {
+            role: Role::Other,
+            text: session.preview.clone(),
+        });
     }
     Ok(out)
 }
 
-fn fts_text(store: &PathBuf, id: &str) -> Result<String> {
+fn fts_messages(store: &PathBuf, id: &str) -> Result<Vec<Message>> {
     let conn = open_index(store)?;
     let mut stmt = conn.prepare(
         "SELECT COALESCE(user_body, ''), COALESCE(agent_body, '')
@@ -111,44 +112,46 @@ fn fts_text(store: &PathBuf, id: &str) -> Result<String> {
     )?;
 
     let mut rows = stmt.query([id])?;
-    let mut out = String::new();
+    let mut out = Vec::new();
     while let Some(row) = rows.next()? {
         let user: String = row.get(0)?;
         let agent: String = row.get(1)?;
-        if !user.trim().is_empty() {
-            out.push_str("\n## USER\n");
-            out.push_str(user.trim());
-            out.push('\n');
-        }
-        if !agent.trim().is_empty() {
-            out.push_str("\n## ASSISTANT\n");
-            out.push_str(agent.trim());
-            out.push('\n');
-        }
+        push_body(&mut out, Role::User, &user);
+        push_body(&mut out, Role::Assistant, &agent);
     }
     Ok(out)
 }
 
+fn push_body(out: &mut Vec<Message>, role: Role, text: &str) {
+    let text = text.trim();
+    if text.is_empty() {
+        return;
+    }
+    crate::model::push_text(out, role, text);
+}
+
 /// The app stores each step as a protobuf blob, so we scrape printable UTF-8
 /// runs in order. Enough to read the conversation; not a full protobuf decode.
-fn raw_text(store: &PathBuf, id: &str) -> Result<String> {
+fn raw_messages(store: &PathBuf, id: &str) -> Result<Vec<Message>> {
     let path = store.join("conversations").join(format!("{id}.db"));
     if !path.exists() {
-        return Ok(String::new());
+        return Ok(Vec::new());
     }
     let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .with_context(|| format!("abrir {}", path.display()))?;
     let mut stmt = conn.prepare("SELECT step_payload FROM steps ORDER BY idx")?;
 
     let mut rows = stmt.query([])?;
-    let mut out = String::new();
+    let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
     while let Some(row) = rows.next()? {
         let payload: Vec<u8> = row.get(0)?;
         for run in printable_runs(&payload) {
             if seen.insert(run.clone()) {
-                out.push_str(&run);
-                out.push_str("\n\n");
+                out.push(Message {
+                    role: Role::Other,
+                    text: run,
+                });
             }
         }
     }
@@ -161,7 +164,8 @@ fn printable_runs(bytes: &[u8]) -> Vec<String> {
     let mut current: Vec<u8> = Vec::new();
 
     for &byte in bytes {
-        let printable = byte == b'\n' || byte == b'\t' || (0x20..0x7f).contains(&byte) || byte >= 0xc0;
+        let printable =
+            byte == b'\n' || byte == b'\t' || (0x20..0x7f).contains(&byte) || byte >= 0xc0;
         if printable {
             current.push(byte);
         } else {
@@ -185,32 +189,15 @@ fn push_run(runs: &mut Vec<String>, current: &mut Vec<u8>, min: usize) {
     current.clear();
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn scrapes_prose_but_not_ids() {
-        // Wire-like bytes: a field tag, a UUID (no spaces) and a prose run.
-        let mut blob = vec![0x0a, 0x24];
-        blob.extend_from_slice(b"7740c329-646c-4357-b945-9fc1a05e4333");
-        blob.push(0x12);
-        blob.extend_from_slice(b"como faco o build do projeto?");
-        blob.push(0x00);
-
-        let runs = printable_runs(&blob);
-        assert_eq!(runs, vec!["como faco o build do projeto?".to_string()]);
-    }
-}
-
-
 pub fn trash(session: &Session) -> Result<PathBuf> {
     let store = store_for(session.source)?;
-    let transcript = detail(session).unwrap_or_default();
-    let snapshot = export_snapshot(session, &transcript)?;
+    let messages = detail(session).unwrap_or_default();
+    let snapshot = export_snapshot(session, &transcript(&messages))?;
 
     // Keep the raw conversation database next to the JSON snapshot.
-    let raw = store.join("conversations").join(format!("{}.db", session.id));
+    let raw = store
+        .join("conversations")
+        .join(format!("{}.db", session.id));
     if raw.exists() {
         let dir = super::trash_root()?.join(session.source.key());
         std::fs::create_dir_all(&dir)?;
@@ -262,7 +249,11 @@ fn project_from_uris(raw: &str) -> String {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) else {
         return String::new();
     };
-    let Some(first) = value.as_array().and_then(|a| a.first()).and_then(|v| v.as_str()) else {
+    let Some(first) = value
+        .as_array()
+        .and_then(|a| a.first())
+        .and_then(|v| v.as_str())
+    else {
         return String::new();
     };
     first
@@ -278,5 +269,23 @@ fn truncate(text: &str, max: usize) -> String {
         let mut out: String = text.chars().take(max).collect();
         out.push('…');
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scrapes_prose_but_not_ids() {
+        // Wire-like bytes: a field tag, a UUID (no spaces) and a prose run.
+        let mut blob = vec![0x0a, 0x24];
+        blob.extend_from_slice(b"7740c329-646c-4357-b945-9fc1a05e4333");
+        blob.push(0x12);
+        blob.extend_from_slice(b"como faco o build do projeto?");
+        blob.push(0x00);
+
+        let runs = printable_runs(&blob);
+        assert_eq!(runs, vec!["como faco o build do projeto?".to_string()]);
     }
 }

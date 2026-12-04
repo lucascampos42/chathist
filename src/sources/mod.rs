@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 
-use crate::model::Session;
+use crate::model::{Message, Session, transcript};
 
 pub struct Listing {
     pub sessions: Vec<Session>,
@@ -32,19 +32,18 @@ pub fn list_all() -> Listing {
     Listing { sessions, warnings }
 }
 
-pub fn detail(session: &Session) -> Result<String> {
-    let text = match session.source {
+pub fn detail(session: &Session) -> Result<Vec<Message>> {
+    match session.source {
         crate::model::Source::OpenCode => opencode::detail(session),
         crate::model::Source::Claude => claude::detail(session),
         crate::model::Source::Antigravity | crate::model::Source::AntigravityIde => {
             antigravity::detail(session)
         }
-    }?;
-    if text.trim().is_empty() {
-        Ok("(sem texto extraível para esta sessão)".to_string())
-    } else {
-        Ok(text)
     }
+}
+
+pub fn detail_text(session: &Session) -> Result<String> {
+    Ok(transcript(&detail(session)?))
 }
 
 pub fn trash(session: &Session) -> Result<PathBuf> {
@@ -96,5 +95,9 @@ pub fn safe_name(id: &str) -> String {
             }
         })
         .collect();
-    if name.is_empty() { "session".to_string() } else { name }
+    if name.is_empty() {
+        "session".to_string()
+    } else {
+        name
+    }
 }

@@ -1,5 +1,7 @@
 use std::fmt;
 
+use chrono::Datelike;
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Source {
     OpenCode,
@@ -42,6 +44,81 @@ impl fmt::Display for Source {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Role {
+    User,
+    Assistant,
+    System,
+    Tool,
+    Other,
+}
+
+impl Role {
+    pub fn label(self) -> &'static str {
+        match self {
+            Role::User => "você",
+            Role::Assistant => "assistente",
+            Role::System => "sistema",
+            Role::Tool => "ferramenta",
+            Role::Other => "conversa",
+        }
+    }
+
+    pub fn marker(self) -> &'static str {
+        match self {
+            Role::User => "USER",
+            Role::Assistant => "ASSISTANT",
+            Role::System => "SYSTEM",
+            Role::Tool => "TOOL",
+            Role::Other => "CONVERSA",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Message {
+    pub role: Role,
+    pub text: String,
+}
+
+/// Appends text to the previous message when the role repeats, so a transcript
+/// does not fragment into one block per streamed part.
+pub fn push_text(messages: &mut Vec<Message>, role: Role, text: &str) {
+    let text = text.trim();
+    if text.is_empty() {
+        return;
+    }
+    // Only assistant stream parts are fragments of one message; user and
+    // system entries are separate turns and must stay separate.
+    if role == Role::Assistant {
+        if let Some(last) = messages.last_mut() {
+            if last.role == role {
+                last.text.push_str("\n\n");
+                last.text.push_str(text);
+                return;
+            }
+        }
+    }
+    messages.push(Message {
+        role,
+        text: text.to_string(),
+    });
+}
+
+pub fn transcript(messages: &[Message]) -> String {
+    let mut out = String::new();
+    for message in messages {
+        if message.role == Role::Tool {
+            out.push_str(&format!("\n[tool] {}\n", message.text));
+            continue;
+        }
+        out.push_str(&format!("\n## {}\n", message.role.marker()));
+        out.push_str(&message.text);
+        out.push('\n');
+    }
+    out
+}
+
 #[derive(Clone, Debug)]
 pub struct Session {
     pub source: Source,
@@ -50,24 +127,56 @@ pub struct Session {
     pub project: String,
     /// Unix milliseconds, 0 when unknown.
     pub updated: i64,
-    pub size: u64,
     /// Short text shown when the full transcript is no longer available.
     pub preview: String,
 }
+
+const MONTHS: [&str; 12] = [
+    "jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez",
+];
 
 impl Session {
     pub fn key(&self) -> String {
         format!("{}/{}", self.source.key(), self.id)
     }
 
-    pub fn updated_str(&self) -> String {
+    fn datetime(&self) -> Option<chrono::DateTime<chrono::Local>> {
         chrono::DateTime::from_timestamp_millis(self.updated)
-            .map(|d| {
-                d.with_timezone(&chrono::Local)
-                    .format("%Y-%m-%d %H:%M")
-                    .to_string()
-            })
+            .map(|d| d.with_timezone(&chrono::Local))
+    }
+
+    pub fn updated_str(&self) -> String {
+        self.datetime()
+            .map(|d| d.format("%Y-%m-%d %H:%M").to_string())
             .unwrap_or_else(|| "—".to_string())
+    }
+
+    /// Compact age for the list column.
+    pub fn updated_short(&self) -> String {
+        let Some(dt) = self.datetime() else {
+            return "—".to_string();
+        };
+        let now = chrono::Local::now();
+        let diff = now.signed_duration_since(dt);
+        let minutes = diff.num_minutes();
+        if minutes < 1 {
+            "agora".to_string()
+        } else if minutes < 60 {
+            format!("há {minutes} min")
+        } else if diff.num_hours() < 24 {
+            format!("há {} h", diff.num_hours())
+        } else if diff.num_hours() < 48 {
+            "ontem".to_string()
+        } else if dt.year() == now.year() {
+            format!("{} {}", dt.day(), MONTHS[(dt.month() - 1) as usize])
+        } else {
+            format!(
+                "{} {} {}",
+                dt.day(),
+                MONTHS[(dt.month() - 1) as usize],
+                dt.year()
+            )
+        }
     }
 
     pub fn title_or_id(&self) -> &str {
@@ -75,6 +184,21 @@ impl Session {
             &self.id
         } else {
             &self.title
+        }
+    }
+
+    pub fn project_name(&self) -> String {
+        let trimmed = self.project.trim_end_matches('/');
+        if let Ok(home) = std::env::var("HOME") {
+            if !home.is_empty() && trimmed == home.trim_end_matches('/') {
+                return "~".to_string();
+            }
+        }
+        let name = trimmed.rsplit('/').next().unwrap_or("");
+        if name.is_empty() {
+            self.project.clone()
+        } else {
+            name.to_string()
         }
     }
 }

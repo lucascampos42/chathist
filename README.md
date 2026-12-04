@@ -40,6 +40,12 @@ Nada é apagado de verdade:
 Para recuperar, abra o JSON. Para apagar de vez, remova a pasta da lixeira.
 Feche o app original antes de excluir — com ele aberto a sessão pode continuar na UI.
 
+## Excluir várias
+
+Clique em **Selecionar** no topo da lista, marque as conversas e use **Excluir**.
+**Todas** marca as conversas visíveis, **Limpar** desmarca e `Esc` sai do modo.
+A confirmação lista o que será movido antes de qualquer coisa.
+
 ## Estado
 
-MVP. Escopo atual: listar, filtrar por app/texto, ver transcrição, mover para a lixeira.
+MVP. Escopo atual: listar, filtrar por app/texto, ver transcrição, excluir uma ou várias.
