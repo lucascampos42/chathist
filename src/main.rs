@@ -245,6 +245,19 @@ impl eframe::App for App {
             self.exit_selecting();
         }
 
+        if self.confirm.is_none()
+            && !ctx.text_edit_focused()
+            && ctx.input(|i| i.key_pressed(egui::Key::Delete))
+        {
+            if self.selecting {
+                if !self.checked.is_empty() {
+                    self.confirm = Some(Confirm::Many(self.checked.iter().cloned().collect()));
+                }
+            } else if let Some(key) = self.selected.clone() {
+                self.confirm = Some(Confirm::One(key));
+            }
+        }
+
         let mut select_now: Option<usize> = None;
         let mut hover_now: Option<String> = None;
         let mut toggle_now: Option<String> = None;
@@ -600,6 +613,7 @@ impl eframe::App for App {
                                         .stroke(Stroke::new(1.0, theme::HAIRLINE))
                                         .corner_radius(6),
                                     )
+                                    .on_hover_text("Atalho: Delete")
                                     .clicked()
                                 {
                                     ask_trash = true;

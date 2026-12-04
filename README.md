@@ -46,6 +46,9 @@ Clique em **Selecionar** no topo da lista, marque as conversas e use **Excluir**
 **Todas** marca as conversas visíveis, **Limpar** desmarca e `Esc` sai do modo.
 A confirmação lista o que será movido antes de qualquer coisa.
 
+A tecla `Delete` também funciona: no modo normal abre a confirmação da conversa
+aberta; no modo de seleção, das conversas marcadas.
+
 ## Estado
 
 MVP. Escopo atual: listar, filtrar por app/texto, ver transcrição, excluir uma ou várias.
