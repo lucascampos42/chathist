@@ -86,16 +86,16 @@ pub fn apply(ctx: &Context) {
     ctx.set_theme(egui::ThemePreference::Dark);
     ctx.all_styles_mut(|style| {
         style.text_styles = [
-            (TextStyle::Heading, display(22.0)),
-            (TextStyle::Body, ui(14.0)),
-            (TextStyle::Button, ui(13.0)),
-            (TextStyle::Small, ui(11.0)),
-            (TextStyle::Monospace, mono(12.0)),
+            (TextStyle::Heading, display(24.0)),
+            (TextStyle::Body, ui(15.0)),
+            (TextStyle::Button, ui(13.5)),
+            (TextStyle::Small, ui(12.0)),
+            (TextStyle::Monospace, mono(12.5)),
         ]
         .into();
         style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-        style.spacing.button_padding = egui::vec2(10.0, 5.0);
-        style.spacing.interact_size.y = 24.0;
+        style.spacing.button_padding = egui::vec2(11.0, 6.0);
+        style.spacing.interact_size.y = 26.0;
         style.spacing.scroll = ScrollStyle::thin();
         style.animation_time = 0.12;
 

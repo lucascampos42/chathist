@@ -270,36 +270,41 @@ impl eframe::App for App {
         let mut trash_now: Option<String> = None;
 
         egui::Panel::top("header")
-            .exact_size(64.0)
+            .exact_size(72.0)
             .frame(Frame::new().fill(theme::BG).inner_margin(Margin::ZERO))
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
-                    ui.add_space(22.0);
+                    ui.add_space(24.0);
+                    let (mark, _) = ui.allocate_exact_size(egui::vec2(4.0, 28.0), Sense::hover());
+                    ui.painter().rect_filled(mark, 2.0, theme::ACCENT);
+                    ui.add_space(13.0);
                     ui.label(
                         RichText::new("chathist")
-                            .font(theme::display(23.0))
+                            .font(theme::display(27.0))
                             .color(theme::TEXT),
                     );
-                    ui.add_space(10.0);
+                    ui.add_space(13.0);
+                    let (line, _) = ui.allocate_exact_size(egui::vec2(1.0, 21.0), Sense::hover());
+                    ui.painter().rect_filled(line, 0.0, theme::HAIRLINE);
+                    ui.add_space(13.0);
                     ui.label(
                         RichText::new("arquivo local de conversas")
-                            .font(theme::ui(11.0))
-                            .color(theme::FAINT),
+                            .font(theme::ui(12.5))
+                            .color(theme::DIM),
                     );
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.add_space(22.0);
-                        if ui
-                            .add(
-                                Button::new(
-                                    RichText::new("Atualizar")
-                                        .font(theme::ui(12.0))
-                                        .color(theme::DIM),
-                                )
-                                .frame(false),
-                            )
-                            .clicked()
-                        {
+                        ui.add_space(24.0);
+                        let refresh = Button::new(
+                            RichText::new("Atualizar")
+                                .font(theme::ui(12.5))
+                                .color(theme::DIM),
+                        )
+                        .fill(Color32::TRANSPARENT)
+                        .stroke(Stroke::new(1.0, theme::HAIRLINE))
+                        .corner_radius(7)
+                        .min_size(egui::vec2(0.0, 30.0));
+                        if ui.add(refresh).clicked() {
                             self.reload();
                         }
                     });
@@ -314,7 +319,7 @@ impl eframe::App for App {
             });
 
         egui::Panel::bottom("status")
-            .exact_size(30.0)
+            .exact_size(32.0)
             .frame(Frame::new().fill(theme::PANEL).inner_margin(Margin::ZERO))
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
@@ -323,14 +328,14 @@ impl eframe::App for App {
                     let visible = self.filtered().len();
                     ui.label(
                         RichText::new(format!("{visible} de {total} conversas"))
-                            .font(theme::mono(10.5))
+                            .font(theme::mono(11.5))
                             .color(theme::FAINT),
                     );
                     if !self.status.is_empty() {
                         ui.add_space(12.0);
                         ui.label(
                             RichText::new(&self.status)
-                                .font(theme::ui(11.0))
+                                .font(theme::ui(12.0))
                                 .color(theme::DIM),
                         );
                     }
@@ -343,7 +348,7 @@ impl eframe::App for App {
                                         "{} fonte(s) com aviso",
                                         self.warnings.len()
                                     ))
-                                    .font(theme::ui(11.0))
+                                    .font(theme::ui(12.0))
                                     .color(theme::ACCENT),
                                 )
                                 .sense(Sense::hover()),
@@ -362,29 +367,29 @@ impl eframe::App for App {
 
         egui::Panel::left("list")
             .resizable(true)
-            .default_size(392.0)
-            .min_size(320.0)
-            .max_size(540.0)
+            .default_size(428.0)
+            .min_size(344.0)
+            .max_size(600.0)
             .frame(Frame::new().fill(theme::PANEL).inner_margin(Margin::ZERO))
             .show(ui, |ui| {
                 Frame::new()
                     .inner_margin(Margin {
-                        left: 20,
-                        right: 20,
-                        top: 14,
-                        bottom: 12,
+                        left: 22,
+                        right: 22,
+                        top: 16,
+                        bottom: 14,
                     })
                     .show(ui, |ui| {
                         Frame::new()
                             .fill(theme::BG)
                             .stroke(Stroke::new(1.0, theme::HAIRLINE))
-                            .corner_radius(8)
-                            .inner_margin(Margin::symmetric(10, 5))
+                            .corner_radius(9)
+                            .inner_margin(Margin::symmetric(12, 7))
                             .show(ui, |ui| {
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.filter)
                                         .hint_text(RichText::new("Buscar…").color(theme::FAINT))
-                                        .font(theme::ui(13.0))
+                                        .font(theme::ui(14.0))
                                         .text_color(theme::TEXT)
                                         .desired_width(f32::INFINITY)
                                         .frame(Frame::NONE)
@@ -396,13 +401,13 @@ impl eframe::App for App {
                         ui.horizontal(|ui| {
                             ui.label(
                                 RichText::new("Conversas")
-                                    .font(theme::ui(11.0))
-                                    .color(theme::FAINT),
+                                    .font(theme::ui(12.5))
+                                    .color(theme::DIM),
                             );
-                            ui.add_space(4.0);
+                            ui.add_space(5.0);
                             ui.label(
                                 RichText::new(format!("{}", self.filtered().len()))
-                                    .font(theme::mono(10.0))
+                                    .font(theme::mono(11.0))
                                     .color(theme::FAINT),
                             );
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -419,7 +424,7 @@ impl eframe::App for App {
                                 if ui
                                     .add(
                                         Button::new(
-                                            RichText::new(label).font(theme::ui(11.0)).color(color),
+                                            RichText::new(label).font(theme::ui(12.0)).color(color),
                                         )
                                         .frame(false),
                                     )
@@ -440,7 +445,7 @@ impl eframe::App for App {
                             ui.horizontal(|ui| {
                                 ui.label(
                                     RichText::new(format!("{} selecionada(s)", self.checked.len()))
-                                        .font(theme::ui(11.0))
+                                        .font(theme::ui(12.0))
                                         .color(if self.checked.is_empty() {
                                             theme::FAINT
                                         } else {
@@ -450,7 +455,7 @@ impl eframe::App for App {
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     let can_delete = !self.checked.is_empty();
                                     let delete = Button::new(
-                                        RichText::new("Excluir").font(theme::ui(11.0)).color(
+                                        RichText::new("Excluir").font(theme::ui(12.0)).color(
                                             if can_delete {
                                                 theme::DANGER
                                             } else {
@@ -469,7 +474,7 @@ impl eframe::App for App {
                                         .add(
                                             Button::new(
                                                 RichText::new("Todas")
-                                                    .font(theme::ui(11.0))
+                                                    .font(theme::ui(12.0))
                                                     .color(theme::FAINT),
                                             )
                                             .frame(false),
@@ -485,7 +490,7 @@ impl eframe::App for App {
                                             !self.checked.is_empty(),
                                             Button::new(
                                                 RichText::new("Limpar")
-                                                    .font(theme::ui(11.0))
+                                                    .font(theme::ui(12.0))
                                                     .color(theme::FAINT),
                                             )
                                             .frame(false),
@@ -531,13 +536,13 @@ impl eframe::App for App {
                     ui.vertical_centered(|ui| {
                         ui.label(
                             RichText::new("Nada encontrado")
-                                .font(theme::display(18.0))
+                                .font(theme::display(20.0))
                                 .color(theme::DIM),
                         );
                         ui.add_space(6.0);
                         ui.label(
                             RichText::new("Ajuste a busca ou os filtros de app.")
-                                .font(theme::ui(12.0))
+                                .font(theme::ui(13.0))
                                 .color(theme::FAINT),
                         );
                     });
@@ -629,7 +634,7 @@ impl eframe::App for App {
                                     .add(
                                         Button::new(
                                             RichText::new("Recarregar")
-                                                .font(theme::ui(11.5))
+                                                .font(theme::ui(12.5))
                                                 .color(theme::DIM),
                                         )
                                         .frame(false),
@@ -645,7 +650,7 @@ impl eframe::App for App {
                         ui.add(
                             Label::new(
                                 RichText::new(session.title_or_id())
-                                    .font(theme::display(25.0))
+                                    .font(theme::display(27.0))
                                     .color(theme::TEXT),
                             )
                             .wrap(),
@@ -655,7 +660,7 @@ impl eframe::App for App {
                             ui.add(
                                 Label::new(
                                     RichText::new(&session.project)
-                                        .font(theme::mono(10.5))
+                                        .font(theme::mono(11.5))
                                         .color(theme::FAINT),
                                 )
                                 .truncate(),
@@ -670,20 +675,20 @@ impl eframe::App for App {
                             ui.painter().circle_filled(rect.center(), 3.0, color);
                             ui.label(
                                 RichText::new(session.source.label())
-                                    .font(theme::ui(11.0))
+                                    .font(theme::ui(12.0))
                                     .color(color),
                             );
                             ui.add_space(4.0);
                             ui.label(
                                 RichText::new(session.updated_short())
-                                    .font(theme::ui(11.0))
+                                    .font(theme::ui(12.0))
                                     .color(theme::DIM),
                             );
                             ui.add_space(4.0);
                             ui.add(
                                 Label::new(
                                     RichText::new(&session.id)
-                                        .font(theme::mono(10.0))
+                                        .font(theme::mono(11.0))
                                         .color(theme::FAINT),
                                 )
                                 .truncate(),
@@ -716,7 +721,7 @@ impl eframe::App for App {
                                     _ => {
                                         ui.label(
                                             RichText::new("Carregando…")
-                                                .font(theme::ui(12.0))
+                                                .font(theme::ui(13.0))
                                                 .color(theme::FAINT),
                                         );
                                     }
@@ -781,20 +786,20 @@ impl eframe::App for App {
                         .fill(theme::RAISED)
                         .stroke(Stroke::new(1.0, theme::HAIRLINE))
                         .corner_radius(14)
-                        .inner_margin(Margin::same(22)),
+                        .inner_margin(Margin::same(24)),
                 )
                 .show(&ctx, |ui| {
-                    ui.set_width(400.0);
+                    ui.set_width(440.0);
                     ui.label(
                         RichText::new(&heading)
-                            .font(theme::display(20.0))
+                            .font(theme::display(22.0))
                             .color(theme::TEXT),
                     );
                     ui.add_space(10.0);
                     for line in &lines {
                         ui.add(
                             Label::new(
-                                RichText::new(line).font(theme::ui(13.0)).color(theme::TEXT),
+                                RichText::new(line).font(theme::ui(14.5)).color(theme::TEXT),
                             )
                             .truncate(),
                         );
@@ -804,7 +809,7 @@ impl eframe::App for App {
                         ui.add_space(2.0);
                         ui.label(
                             RichText::new(extra)
-                                .font(theme::ui(12.0))
+                                .font(theme::ui(13.0))
                                 .color(theme::FAINT),
                         );
                     }
@@ -814,7 +819,7 @@ impl eframe::App for App {
                             "As conversas são exportadas para ~/.local/share/chathist/trash \
                              e removidas do app original. Feche o app original antes de confirmar.",
                         )
-                        .font(theme::ui(12.0))
+                        .font(theme::ui(12.5))
                         .color(theme::DIM),
                     );
                     ui.add_space(18.0);
@@ -823,7 +828,7 @@ impl eframe::App for App {
                             .add(
                                 Button::new(
                                     RichText::new("Cancelar")
-                                        .font(theme::ui(12.5))
+                                        .font(theme::ui(13.5))
                                         .color(theme::DIM),
                                 )
                                 .fill(Color32::TRANSPARENT)
@@ -838,7 +843,7 @@ impl eframe::App for App {
                             .add(
                                 Button::new(
                                     RichText::new("Mover")
-                                        .font(theme::ui(12.5))
+                                        .font(theme::ui(13.5))
                                         .color(theme::BG),
                                 )
                                 .fill(theme::DANGER)
@@ -885,13 +890,13 @@ fn chip(ui: &mut Ui, source: Source, active: bool) -> Response {
     ui.add(
         Button::new(
             RichText::new(source.label())
-                .font(theme::ui(11.0))
+                .font(theme::ui(12.0))
                 .color(text_color),
         )
         .fill(fill)
         .stroke(Stroke::NONE)
         .corner_radius(20)
-        .min_size(egui::vec2(0.0, 22.0)),
+        .min_size(egui::vec2(0.0, 25.0)),
     )
 }
 
@@ -915,14 +920,14 @@ fn session_row(
     let response = Frame::new()
         .fill(fill)
         .inner_margin(Margin {
-            left: 20,
-            right: 20,
-            top: 11,
-            bottom: 11,
+            left: 22,
+            right: 22,
+            top: 13,
+            bottom: 13,
         })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let text_width = (ui.available_width() - 28.0).max(80.0);
+            let text_width = (ui.available_width() - 32.0).max(80.0);
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.set_width(text_width);
@@ -933,31 +938,31 @@ fn session_row(
                         ui.add(
                             Label::new(
                                 RichText::new(session.title_or_id())
-                                    .font(theme::ui(13.0))
+                                    .font(theme::ui(15.0))
                                     .color(theme::TEXT),
                             )
                             .truncate(),
                         );
                     });
-                    ui.add_space(3.0);
+                    ui.add_space(5.0);
                     ui.horizontal(|ui| {
                         let (rect, _) =
-                            ui.allocate_exact_size(egui::vec2(6.0, 6.0), Sense::hover());
+                            ui.allocate_exact_size(egui::vec2(7.0, 7.0), Sense::hover());
                         ui.painter().circle_filled(
                             rect.center(),
-                            2.5,
+                            3.0,
                             theme::source_color(session.source),
                         );
-                        let reserve = 74.0;
+                        let reserve = 84.0;
                         let width = (ui.available_width() - reserve).max(60.0);
                         ui.allocate_ui_with_layout(
-                            egui::vec2(width, 14.0),
+                            egui::vec2(width, 16.0),
                             Layout::left_to_right(Align::Center),
                             |ui| {
                                 ui.add(
                                     Label::new(
                                         RichText::new(session.project_name())
-                                            .font(theme::mono(10.0))
+                                            .font(theme::mono(11.0))
                                             .color(theme::FAINT),
                                     )
                                     .truncate(),
@@ -967,7 +972,7 @@ fn session_row(
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.add(Label::new(
                                 RichText::new(session.updated_short())
-                                    .font(theme::mono(10.0))
+                                    .font(theme::mono(11.0))
                                     .color(theme::FAINT),
                             ));
                         });
@@ -1128,17 +1133,17 @@ fn empty_detail(ui: &mut Ui) {
     let rect = ui.max_rect();
     let center = rect.center();
     ui.painter().text(
-        egui::pos2(center.x, center.y - 16.0),
+        egui::pos2(center.x, center.y - 18.0),
         egui::Align2::CENTER_CENTER,
         "Escolha uma conversa",
-        theme::display(22.0),
+        theme::display(24.0),
         theme::DIM,
     );
     ui.painter().text(
-        egui::pos2(center.x, center.y + 14.0),
+        egui::pos2(center.x, center.y + 16.0),
         egui::Align2::CENTER_CENTER,
         "OpenCode, Claude Code e Antigravity, num só lugar.",
-        theme::ui(12.0),
+        theme::ui(13.5),
         theme::FAINT,
     );
 }
@@ -1147,7 +1152,7 @@ fn transcript_ui(ui: &mut Ui, messages: &[Message]) {
     if messages.is_empty() {
         ui.label(
             RichText::new("Sem texto recuperável nesta conversa.")
-                .font(theme::ui(12.0))
+                .font(theme::ui(13.0))
                 .color(theme::FAINT),
         );
         return;
@@ -1160,7 +1165,7 @@ fn transcript_ui(ui: &mut Ui, messages: &[Message]) {
             ui.add_space(6.0);
             ui.label(
                 RichText::new(format!("⚙ {}", message.text))
-                    .font(theme::mono(10.5))
+                    .font(theme::mono(11.5))
                     .color(theme::FAINT),
             );
             previous = None;
@@ -1172,7 +1177,7 @@ fn transcript_ui(ui: &mut Ui, messages: &[Message]) {
         if !repeated {
             ui.label(
                 RichText::new(message.role.label())
-                    .font(theme::ui(10.5))
+                    .font(theme::ui(11.5))
                     .color(theme::role_color(message.role)),
             );
             ui.add_space(4.0);
@@ -1182,10 +1187,10 @@ fn transcript_ui(ui: &mut Ui, messages: &[Message]) {
             Frame::new()
                 .fill(theme::RAISED)
                 .corner_radius(10)
-                .inner_margin(Margin::symmetric(14, 11))
+                .inner_margin(Margin::symmetric(16, 12))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.add(Label::new(body_job(&message.text, 14.0, theme::TEXT)).wrap());
+                    ui.add(Label::new(body_job(&message.text, 15.0, theme::TEXT)).wrap());
                 });
         } else {
             let color = if message.role == Role::System {
@@ -1193,7 +1198,7 @@ fn transcript_ui(ui: &mut Ui, messages: &[Message]) {
             } else {
                 theme::TEXT
             };
-            ui.add(Label::new(body_job(&message.text, 14.0, color)).wrap());
+            ui.add(Label::new(body_job(&message.text, 15.0, color)).wrap());
         }
         previous = Some(message.role);
     }
