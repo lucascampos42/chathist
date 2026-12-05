@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=chathist
+GenericName=Histórico de conversas de IA
+Comment=Encontre, releia e limpe conversas de OpenCode, Claude Code, Codex, Goose e Antigravity
+Exec=chathist
+Icon=chathist
+Terminal=false
+Categories=Development;
+Keywords=chat;conversas;historico;opencode;claude;codex;goose;antigravity;
+StartupWMClass=chathist

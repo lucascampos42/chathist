@@ -3,6 +3,9 @@ name = "chathist"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+description = "Histórico local de conversas de agentes de código, em um só lugar"
+repository = "https://github.com/lucascampos42/chathist"
+authors = ["Lucas Campos"]
 
 [dependencies]
 anyhow = "1.0.105"
@@ -10,6 +13,11 @@ chrono = "0.4.45"
 directories = "6.0.0"
 eframe = "0.38.0"
 egui = "0.38.0"
-rusqlite = "0.43.0"
+rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+
+[build-dependencies]
+# Só é usado quando o alvo é Windows; fica aqui para o build.rs compilar em
+# qualquer host (inclusive cross-compile para o Windows).
+winresource = "0.1.34"

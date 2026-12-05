@@ -26,11 +26,20 @@ fn main() -> eframe::Result {
     let theme = theme_preference(&settings.theme);
     let size = settings.window.unwrap_or([1280.0, 820.0]);
 
+    // Mesmo nome do arquivo .desktop, para o Wayland achar o ícone.
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_inner_size(size)
+        .with_min_inner_size([900.0, 520.0])
+        .with_title("chathist")
+        .with_app_id("chathist");
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!(
+        "../assets/icons/hicolor/256x256/apps/chathist.png"
+    )) {
+        viewport = viewport.with_icon(icon);
+    }
+
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size(size)
-            .with_min_inner_size([900.0, 520.0])
-            .with_title("chathist"),
+        viewport,
         ..Default::default()
     };
 

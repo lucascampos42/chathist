@@ -1,5 +1,9 @@
 # chathist
 
+<p align="center">
+  <img src="assets/banner.png" width="720" alt="chathist — seu histórico de conversas de IA em um só lugar">
+</p>
+
 **Um só lugar para encontrar, reler e limpar suas conversas com agentes de código.**
 
 Quem usa mais de um assistente de IA no terminal ou no editor acaba com centenas de
@@ -96,6 +100,46 @@ lipo -create -output chathist \
   target/x86_64-apple-darwin/release/chathist \
   target/aarch64-apple-darwin/release/chathist
 ```
+
+## Ícone e pacotes
+
+O ícone vem de `assets/logo.png` e fica em `assets/`: `icon.png` (1024×1024),
+`icon.ico` (Windows) e `icon.icns` (macOS). Os PNGs por tamanho estão em
+`assets/icons/hicolor/`. Depois de trocar o logo, regere tudo com ImageMagick e
+python3 instalados:
+
+```sh
+packaging/icons.sh
+```
+
+O app embute o PNG de 256 px e usa o mesmo ícone na janela.
+
+### Linux
+
+Com o `chathist` no `PATH` (`cargo install --path .`), este comando instala o atalho
+e o ícone no menu do usuário:
+
+```sh
+packaging/linux/install.sh                    # ~/.local, só para você
+sudo PREFIX=/usr packaging/linux/install.sh   # /usr, para o sistema todo
+```
+
+### macOS
+
+O script monta o `chathist.app` com o `Info.plist` e o ícone:
+
+```sh
+packaging/macos/make-app.sh
+open target/release/chathist.app
+```
+
+O bundle não é assinado. Na primeira abertura, clique com o botão direito e escolha
+**Abrir**, ou rode `xattr -dr com.apple.quarantine target/release/chathist.app`.
+
+### Windows
+
+Ao compilar para Windows, o `build.rs` embute `assets/icon.ico` e a descrição no
+`.exe`; não há passo extra.
 
 ## Uso
 
