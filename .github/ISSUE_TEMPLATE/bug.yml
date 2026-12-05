@@ -1,0 +1,24 @@
+name: Bug
+description: Algo não funciona como deveria
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: O que aconteceu
+      description: O que você fez, o que esperava e o que apareceu.
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Versão
+      description: Aparece na ajuda (botão ?), ex. v0.1.0-beta.1
+  - type: dropdown
+    attributes:
+      label: Sistema
+      options: [Linux, Windows, macOS]
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: App de origem da conversa
+      description: OpenCode, Claude Code, Codex, Goose, Antigravity…

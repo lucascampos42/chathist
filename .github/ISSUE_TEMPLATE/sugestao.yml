@@ -1,0 +1,10 @@
+name: Sugestão
+description: Ideia de melhoria ou novo app suportado
+labels: [enhancement]
+body:
+  - type: textarea
+    attributes:
+      label: Sugestão
+      description: O que você gostaria e por quê.
+    validations:
+      required: true

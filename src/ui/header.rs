@@ -20,7 +20,7 @@ impl App {
                     ui.add_space(20.0);
                     brand_mark(ui, 32.0);
                     ui.add_space(10.0);
-                    wordmark(ui, 20.0);
+                    wordmark(ui, 20.0).on_hover_text(format!("chathist {VERSION}"));
                     ui.add_space(10.0);
                     pill(
                         ui,
@@ -156,6 +156,9 @@ pub(crate) fn brand_mark(ui: &mut Ui, side: f32) {
 
 /// Letreiro "Chathist" como no banner: "Chat" na cor do texto e "hist" na cor
 /// de destaque.
+/// Versão do Cargo.toml, ex.: "v0.1.0-beta.1".
+pub(crate) const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
+
 pub(crate) fn wordmark(ui: &mut Ui, size: f32) -> Response {
     let mut job = egui::text::LayoutJob::default();
     for (part, color) in [("Chat", theme::text()), ("hist", theme::accent())] {

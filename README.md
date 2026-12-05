@@ -1,6 +1,13 @@
 # chathist
 
 <p align="center">
+  <a href="https://github.com/lucascampos42/chathist/releases"><img src="https://img.shields.io/github/v/release/lucascampos42/chathist?include_prereleases&label=vers%C3%A3o" alt="versão"></a>
+  <a href="https://github.com/lucascampos42/chathist/actions/workflows/ci.yml"><img src="https://github.com/lucascampos42/chathist/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/licen%C3%A7a-MIT-blue" alt="licença MIT">
+  <img src="https://img.shields.io/badge/plataformas-Linux%20%7C%20Windows%20%7C%20macOS-555" alt="plataformas">
+</p>
+
+<p align="center">
   <img src="assets/banner.png" width="720" alt="chathist — seu histórico de conversas de IA em um só lugar">
 </p>
 
@@ -35,7 +42,30 @@ tudo numa lista só, ordenada pela última atividade.
   <img src="assets/screenshot.png" width="900" alt="Tela do chathist: lista de conversas com filtros por app, período e projeto à esquerda">
 </p>
 
-## Requisitos
+## Download
+
+Baixe a última versão em **[Releases](https://github.com/lucascampos42/chathist/releases)**:
+
+| Sistema | Arquivo | Como abrir |
+|---|---|---|
+| Linux | `chathist-linux-x86_64.AppImage` | `chmod +x` no arquivo e abrir com dois cliques |
+| Linux | `chathist-linux-x86_64.tar.gz` | extrair; `packaging/linux/install.sh` cria o atalho no menu |
+| Windows | `chathist-windows-x64.zip` | extrair e abrir `chathist.exe` |
+| macOS | `chathist-macos-universal.zip` | extrair e mover `chathist.app` para Aplicativos |
+
+Os binários ainda não são assinados:
+
+- **Windows**: se o SmartScreen avisar, clique em *Mais informações → Executar assim mesmo*.
+- **macOS**: na primeira vez, clique com o botão direito no app → *Abrir* (ou rode
+  `xattr -dr com.apple.quarantine /Applications/chathist.app`).
+
+O `SHA256SUMS` do release confere a integridade dos arquivos. A versão instalada aparece
+na ajuda (botão **?**).
+
+> Esta é uma versão **beta**: a leitura é segura, mas a exclusão mexe nos dados dos
+> outros apps. Mesmo com a lixeira, faça backup do que for importante.
+
+## Requisitos (para compilar)
 
 - Rust 1.91+ (edition 2024)
 - Linux, macOS ou Windows com OpenGL (interface em `egui`/`eframe`)
@@ -43,7 +73,7 @@ tudo numa lista só, ordenada pela última atividade.
 - No Windows, toolchain MSVC (Build Tools do Visual Studio) ou GNU
 - O SQLite vem do `rusqlite`; não precisa de instalação à parte
 
-## Instalação
+## Instalação pelo código
 
 Instala o binário `chathist` em `~/.cargo/bin` (no Windows, `%USERPROFILE%\.cargo\bin`):
 
@@ -56,6 +86,17 @@ cargo install --path .
 Depois é só rodar `chathist`.
 
 ## Build
+
+### Publicar uma versão
+
+Atualize `version` no `Cargo.toml`, faça commit e crie a tag. O workflow `release.yml`
+compila Linux, Windows e macOS e publica o release com os arquivos e o `SHA256SUMS`.
+Tags com hífen (`-beta.1`) viram *pre-release*.
+
+```sh
+git tag v0.1.0-beta.1
+git push origin v0.1.0-beta.1
+```
 
 ### Desenvolvimento
 

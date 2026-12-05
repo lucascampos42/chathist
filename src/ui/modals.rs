@@ -427,7 +427,7 @@ impl App {
                     ui.vertical(|ui| {
                         wordmark(ui, 22.0);
                         ui.label(
-                            RichText::new("Como usar")
+                            RichText::new(format!("Como usar · {}", crate::ui::header::VERSION))
                                 .font(theme::ui(12.5))
                                 .color(theme::faint()),
                         );
@@ -508,7 +508,7 @@ impl App {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new("chathist · MIT")
+                        RichText::new(format!("chathist {} · MIT", crate::ui::header::VERSION))
                             .font(theme::ui(11.5))
                             .color(theme::faint()),
                     );

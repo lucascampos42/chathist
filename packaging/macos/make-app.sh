@@ -5,6 +5,8 @@ cd "$(dirname "$0")/../.."
 
 cargo build --release
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+# O macOS só aceita números em CFBundleShortVersionString: tira o "-beta.N".
+version=${version%%-*}
 app="target/release/chathist.app"
 
 rm -rf "$app"

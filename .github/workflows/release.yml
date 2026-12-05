@@ -1,0 +1,110 @@
+name: Release
+
+# Rode com: git tag v0.1.0-beta.1 && git push origin v0.1.0-beta.1
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04 # glibc mais antiga: roda em mais distros
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked
+      - name: tar.gz
+        run: |
+          dir=chathist-linux-x86_64
+          mkdir -p $dir
+          cp target/release/chathist LICENSE README.md $dir/
+          mkdir -p $dir/assets && cp -r assets/icons $dir/assets/
+          mkdir -p $dir/packaging/linux && cp packaging/linux/* $dir/packaging/linux/
+          tar czf $dir.tar.gz $dir
+      - name: AppImage
+        run: |
+          app=AppDir
+          mkdir -p $app/usr/bin $app/usr/share/applications
+          cp target/release/chathist $app/usr/bin/
+          cp packaging/linux/chathist.desktop $app/usr/share/applications/
+          cp packaging/linux/chathist.desktop $app/
+          cp -r assets/icons $app/usr/share/
+          cp assets/icons/hicolor/256x256/apps/chathist.png $app/chathist.png
+          ln -s usr/bin/chathist $app/AppRun
+          wget -q https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool-x86_64.AppImage
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool-x86_64.AppImage $app chathist-linux-x86_64.AppImage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            chathist-linux-x86_64.tar.gz
+            chathist-linux-x86_64.AppImage
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked
+      - name: zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory chathist-windows-x64 | Out-Null
+          Copy-Item target/release/chathist.exe, LICENSE, README.md chathist-windows-x64/
+          Compress-Archive chathist-windows-x64/* chathist-windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: chathist-windows-x64.zip
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Universal (Apple Silicon + Intel)
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          mkdir -p target/release
+          lipo -create -output target/release/chathist \
+            target/aarch64-apple-darwin/release/chathist \
+            target/x86_64-apple-darwin/release/chathist
+      - name: .app
+        run: |
+          # make-app.sh roda cargo build de novo; aqui usamos o binário universal.
+          sed -i '' 's/^cargo build --release$/: # binário já pronto/' packaging/macos/make-app.sh
+          bash packaging/macos/make-app.sh
+          codesign --force --deep --sign - target/release/chathist.app
+          ditto -c -k --keepParent target/release/chathist.app chathist-macos-universal.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: chathist-macos-universal.zip
+
+  publish:
+    needs: [linux, windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - run: sha256sum chathist-* > SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
+          files: |
+            chathist-*
+            SHA256SUMS
