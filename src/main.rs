@@ -257,11 +257,12 @@ impl App {
             .inner_margin(Margin {
                 left: 10,
                 right: 8,
-                top: 8,
-                bottom: 8,
+                top: 6,
+                bottom: 6,
             })
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
+                    ui.set_min_height(24.0);
                     let (icon, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), Sense::hover());
                     let color = if focused {
                         theme::accent()
@@ -290,7 +291,9 @@ impl App {
                             .text_color(theme::text())
                             .desired_width((ui.available_width() - right).max(60.0))
                             .frame(Frame::NONE)
-                            .margin(Margin::ZERO),
+                            .margin(Margin::ZERO)
+                            .min_size(egui::vec2(0.0, 22.0))
+                            .align(egui::Align2::LEFT_CENTER),
                     );
                     if edit.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                         self.filter.clear();
@@ -2073,46 +2076,106 @@ fn pill(ui: &mut Ui, text: &str, color: Color32, fill: Color32) {
         .galley(rect.center() - galley.size() / 2.0, galley, color);
 }
 
-/// Three-way switch: follow the system, light, or dark.
+/// Controle segmentado Sistema / Claro / Escuro, só com ícones e um destaque
+/// que desliza até a opção ativa.
 fn theme_switch(ui: &mut Ui, preference: &mut egui::ThemePreference) -> bool {
+    use egui::ThemePreference as T;
+    const OPTIONS: [(T, &str); 3] = [
+        (T::System, "Seguir o sistema"),
+        (T::Light, "Tema claro"),
+        (T::Dark, "Tema escuro"),
+    ];
+    let seg = egui::vec2(32.0, 26.0);
+    let pad = 3.0;
+    let size = egui::vec2(seg.x * 3.0 + pad * 2.0, seg.y + pad * 2.0);
+    let (outer, _) = ui.allocate_exact_size(size, Sense::hover());
+
+    let painter = ui.painter();
+    painter.rect(
+        outer,
+        10.0,
+        theme::raised(),
+        Stroke::new(1.0, theme::hairline()),
+        StrokeKind::Inside,
+    );
+
+    let index = OPTIONS
+        .iter()
+        .position(|(v, _)| v == preference)
+        .unwrap_or(0) as f32;
+    let x = ui
+        .ctx()
+        .animate_value_with_time(egui::Id::unique("theme-switch"), index, 0.15);
+    let slot =
+        |i: f32| egui::Rect::from_min_size(outer.min + egui::vec2(pad + seg.x * i, pad), seg);
+    ui.painter().rect_filled(slot(x), 7.0, theme::accent_soft());
+
     let mut changed = false;
-
-    Frame::new()
-        .fill(theme::raised())
-        .stroke(Stroke::new(1.0, theme::hairline()))
-        .corner_radius(9)
-        .inner_margin(Margin::symmetric(3, 2))
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            // The header is right-to-left, so the first item lands rightmost.
-            for (value, label) in [
-                (egui::ThemePreference::Dark, "Escuro"),
-                (egui::ThemePreference::Light, "Claro"),
-                (egui::ThemePreference::System, "Sistema"),
-            ] {
-                let active = *preference == value;
-                let button =
-                    Button::new(RichText::new(label).font(theme::ui(11.5)).color(if active {
-                        theme::accent()
-                    } else {
-                        theme::dim()
-                    }))
-                    .fill(if active {
-                        theme::accent_soft()
-                    } else {
-                        Color32::TRANSPARENT
-                    })
-                    .stroke(Stroke::NONE)
-                    .corner_radius(6)
-                    .min_size(egui::vec2(0.0, 26.0));
-                if ui.add(button).clicked() && !active {
-                    *preference = value;
-                    changed = true;
-                }
-            }
-        });
-
+    for (i, (value, hint)) in OPTIONS.into_iter().enumerate() {
+        let rect = slot(i as f32);
+        let response = ui
+            .interact(rect, ui.scope_id().with(("theme", i)), Sense::click())
+            .on_hover_text(hint);
+        let active = *preference == value;
+        let color = if active {
+            theme::accent()
+        } else if response.hovered() {
+            theme::text()
+        } else {
+            theme::faint()
+        };
+        // Fundo real atrás do ícone, para o recorte da lua não aparecer.
+        let behind = if active {
+            theme::raised().blend(theme::accent_soft())
+        } else if response.hovered() {
+            ui.painter()
+                .rect_filled(rect.shrink(1.0), 7.0, theme::hover());
+            theme::hover()
+        } else {
+            theme::raised()
+        };
+        theme_icon(ui.painter(), rect.center(), value, color, behind);
+        if response.clicked() && !active {
+            *preference = value;
+            changed = true;
+        }
+    }
     changed
+}
+
+fn theme_icon(
+    painter: &egui::Painter,
+    c: egui::Pos2,
+    kind: egui::ThemePreference,
+    color: Color32,
+    behind: Color32,
+) {
+    use egui::{pos2, vec2};
+    let stroke = Stroke::new(1.5, color);
+    match kind {
+        egui::ThemePreference::System => {
+            let screen = egui::Rect::from_center_size(c - vec2(0.0, 1.5), vec2(14.0, 9.5));
+            painter.rect_stroke(screen, 2.0, stroke, StrokeKind::Middle);
+            painter.line_segment(
+                [pos2(c.x - 3.5, c.y + 6.0), pos2(c.x + 3.5, c.y + 6.0)],
+                stroke,
+            );
+            painter.line_segment([pos2(c.x, c.y + 3.5), pos2(c.x, c.y + 6.0)], stroke);
+        }
+        egui::ThemePreference::Light => {
+            painter.circle_stroke(c, 3.3, stroke);
+            for k in 0..8 {
+                let a = k as f32 * std::f32::consts::FRAC_PI_4;
+                let d = vec2(a.cos(), a.sin());
+                painter.line_segment([c + d * 5.6, c + d * 7.4], stroke);
+            }
+        }
+        egui::ThemePreference::Dark => {
+            // Lua crescente: disco cheio menos um disco deslocado na cor de fundo.
+            painter.circle_filled(c, 6.0, color);
+            painter.circle_filled(c + vec2(3.2, -2.6), 5.0, behind);
+        }
+    }
 }
 
 fn trash_button(ui: &mut Ui) -> Response {
