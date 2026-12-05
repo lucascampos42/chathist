@@ -130,27 +130,28 @@ struct App {
     purge: Option<std::path::PathBuf>,
     empty_trash: bool,
     help: bool,
+    focused: bool,
     theme: egui::ThemePreference,
     ctx: egui::Context,
     /// Texto das conversas em minúsculas, para buscar no conteúdo.
     index: Arc<Mutex<HashMap<String, String>>>,
     /// Reloads incrementam isto; um índice antigo não sobrescreve o novo.
     index_epoch: Arc<AtomicU64>,
+    /// Impressão digital da lista já indexada, para não reler tudo ao atualizar.
+    indexed: Option<u64>,
     saved: settings::Settings,
     last_save: Instant,
-    frames: u32,
 }
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>, settings: settings::Settings) -> Self {
-        let enabled = if settings.sources.is_empty() {
-            Source::ALL.to_vec()
-        } else {
-            Source::ALL
+        let enabled = match &settings.sources {
+            None => Source::ALL.to_vec(),
+            Some(keys) => Source::ALL
                 .iter()
                 .copied()
-                .filter(|source| settings.sources.iter().any(|key| key == source.key()))
-                .collect()
+                .filter(|source| keys.iter().any(|key| key == source.key()))
+                .collect(),
         };
         let mut app = Self {
             sessions: Vec::new(),
@@ -172,18 +173,16 @@ impl App {
             purge: None,
             empty_trash: false,
             help: false,
+            focused: true,
             theme: theme_preference(&settings.theme),
             ctx: cc.egui_ctx.clone(),
             index: Arc::new(Mutex::new(HashMap::new())),
             index_epoch: Arc::new(AtomicU64::new(0)),
+            indexed: None,
             saved: settings,
             last_save: Instant::now(),
-            frames: 0,
         };
         app.reload();
-        if let Ok(term) = std::env::var("CHATHIST_SEARCH") {
-            app.filter = term;
-        }
         app
     }
 
@@ -214,7 +213,20 @@ impl App {
 
     /// Lê a transcrição de todas as conversas fora da thread da UI; a busca
     /// passa a achar pelo texto assim que o índice fica pronto.
-    fn start_index(&self) {
+    fn start_index(&mut self) {
+        // Atualizar sem nada novo (voltar o foco para a janela, por exemplo)
+        // não deve reler todas as transcrições.
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for session in &self.sessions {
+            std::hash::Hash::hash(&session.key(), &mut hasher);
+            std::hash::Hash::hash(&session.updated, &mut hasher);
+        }
+        let fingerprint = std::hash::Hasher::finish(&hasher);
+        if self.indexed == Some(fingerprint) {
+            return;
+        }
+        self.indexed = Some(fingerprint);
+
         let epoch = self.index_epoch.fetch_add(1, Ordering::Relaxed) + 1;
         let index = self.index.clone();
         let epochs = self.index_epoch.clone();
@@ -222,7 +234,6 @@ impl App {
         let ctx = self.ctx.clone();
 
         std::thread::spawn(move || {
-            let mut map = HashMap::new();
             for session in sessions {
                 let mut text = sources::detail_text(&session).unwrap_or_default();
                 // shortcut: sessão gigante fica indexada só no começo; aumentar se doer.
@@ -230,14 +241,16 @@ impl App {
                     text.truncate(text.floor_char_boundary(1 << 20));
                 }
                 text.push_str(&session.preview);
-                map.insert(session.key(), text.to_lowercase());
-            }
-            if epochs.load(Ordering::Relaxed) == epoch {
-                if let Ok(mut guard) = index.lock() {
-                    *guard = map;
+                if epochs.load(Ordering::Relaxed) != epoch {
+                    return;
                 }
+                // Publica cada conversa assim que lê, para a busca funcionar
+                // mesmo quando uma fonte lenta ainda está sendo lida.
+                if let Ok(mut guard) = index.lock() {
+                    guard.insert(session.key(), text.to_lowercase());
+                }
+                ctx.request_repaint();
             }
-            ctx.request_repaint();
         });
     }
 
@@ -249,18 +262,15 @@ impl App {
                 egui::ThemePreference::System => "system",
             }
             .to_string(),
-            sources: self
-                .enabled
-                .iter()
-                .map(|source| source.key().to_string())
-                .collect(),
+            sources: Some(
+                self.enabled
+                    .iter()
+                    .map(|source| source.key().to_string())
+                    .collect(),
+            ),
             project: self.project_filter.clone(),
             period: self.period.key().to_string(),
-            window: Some(
-                self.ctx
-                    .input(|i| i.content_rect().size())
-                    .into(),
-            ),
+            window: Some(self.ctx.input(|i| i.content_rect().size()).into()),
         }
     }
 
@@ -379,6 +389,8 @@ impl App {
             (vec!["Delete"], "Excluir a conversa aberta ou as marcadas"),
             (vec!["Enter"], "Confirmar a exclusão (Espaço também)"),
             (vec!["Esc"], "Cancelar uma confirmação"),
+            (vec!["F5"], "Atualizar a lista"),
+            (vec![cmd, "R"], "Atualizar a lista"),
             (vec!["F1"], "Abrir ou fechar esta ajuda"),
         ];
 
@@ -915,15 +927,18 @@ impl eframe::App for App {
         self.persist_settings();
         let ctx = ui.ctx().clone();
 
-        if let Ok(path) = std::env::var("CHATHIST_SCREENSHOT") {
-            self.frames += 1;
-            if self.frames == 100 {
-                let path = path.clone();
-                ctx.request_screenshot(move |image| write_ppm(&path, &image));
-            }
-            if self.frames < 160 {
-                ctx.request_repaint();
-            }
+        // Relê as conversas ao voltar para a janela: o que mudou nos outros apps
+        // aparece sozinho, sem precisar do botão.
+        let focused = ctx.input(|i| i.viewport().focused).unwrap_or(true);
+        if focused && !self.focused {
+            self.reload();
+        }
+        self.focused = focused;
+        if ctx.input_mut(|i| {
+            i.consume_key(egui::Modifiers::NONE, egui::Key::F5)
+                || i.consume_key(egui::Modifiers::COMMAND, egui::Key::R)
+        }) {
+            self.reload();
         }
 
         // Follow live OS theme changes while in "Sistema".
@@ -1018,18 +1033,10 @@ impl eframe::App for App {
                             self.help = true;
                         }
                         ui.add_space(8.0);
-                        let refresh = Button::new(
-                            RichText::new("⟳  Atualizar")
-                                .font(theme::ui(12.5))
-                                .color(theme::text()),
-                        )
-                        .fill(theme::raised())
-                        .stroke(Stroke::new(1.0, theme::hairline()))
-                        .corner_radius(9)
-                        .min_size(egui::vec2(0.0, 32.0));
-                        if ui
-                            .add(refresh)
-                            .on_hover_text("Reler as conversas de todos os apps")
+                        if round_button(ui, "⟳", theme::ui(16.0))
+                            .on_hover_text(
+                                "Atualizar a lista (F5)\nTambém atualiza sozinho ao voltar para a janela",
+                            )
                             .clicked()
                         {
                             self.reload();
@@ -2486,6 +2493,11 @@ fn theme_icon(
 }
 
 fn help_button(ui: &mut Ui) -> Response {
+    round_button(ui, "?", theme::display(15.0)).on_hover_text("Ajuda e atalhos (F1)")
+}
+
+/// Botão redondo de 32 px com um único glifo, usado no cabeçalho.
+fn round_button(ui: &mut Ui, glyph: &str, font: egui::FontId) -> Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), Sense::click());
     let hovered = response.hovered();
     ui.painter().circle(
@@ -2501,11 +2513,11 @@ fn help_button(ui: &mut Ui) -> Response {
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
-        "?",
-        theme::display(15.0),
+        glyph,
+        font,
         if hovered { theme::text() } else { theme::dim() },
     );
-    response.on_hover_text("Ajuda e atalhos (F1)")
+    response
 }
 
 fn section_title(ui: &mut Ui, text: &str) {
@@ -2838,13 +2850,4 @@ mod tests {
         assert!(matches_query(&session, "sqlite", Some(&text)));
         assert!(!matches_query(&session, "sqlite", None));
     }
-}
-
-fn write_ppm(path: &str, image: &egui::ColorImage) {
-    let [w, h] = image.resolution();
-    let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
-    for pixel in image.pixels() {
-        out.extend_from_slice(&[pixel.r(), pixel.g(), pixel.b()]);
-    }
-    let _ = std::fs::write(path, out);
 }

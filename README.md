@@ -13,7 +13,8 @@ tudo numa lista só, ordenada pela última atividade.
 
 ### O que ele faz
 
-- 🔎 **Encontra rápido**: busca por título, projeto ou id, com filtro por app e por projeto.
+- 🔎 **Encontra rápido**: busca no título, no projeto, no id e no texto da conversa,
+  com filtro por app e por projeto.
 - 📖 **Mostra a conversa inteira**: lê a transcrição completa da sessão, inclusive
   de bancos que o próprio app não deixa ler com facilidade, como o do Antigravity.
 - ↩️ **Retoma onde parou**: gera o comando que reabre a conversa no app de origem
@@ -176,14 +177,22 @@ app e todos os atalhos de teclado.
 
 O seletor no canto superior direito alterna entre **Sistema**, **Claro** e **Escuro**.
 **Sistema** segue o tema do desktop (no Linux, consulta o GNOME quando a janela não
-informa o tema). A escolha vale para a execução atual.
+informa o tema). A escolha fica salva para a próxima vez.
+
+## Preferências
+
+Tema, apps ligados, projeto, período e tamanho da janela ficam em
+`~/.local/share/chathist/settings.json` (macOS: `~/Library/Application Support/chathist/settings.json`;
+Windows: `%APPDATA%\chathist\settings.json`). Apagar o arquivo volta aos padrões. A
+busca digitada não é salva.
 
 ## Filtros
 
 Todos os filtros se combinam:
 
-- **Busca**: casa título, projeto e id. `Ctrl+F` (`⌘F` no macOS) foca o campo,
-  `Esc` ou o **✕** limpam o texto.
+- **Busca**: casa título, projeto, id e o texto das conversas. O texto é lido em
+  segundo plano ao abrir o app, então uma conversa pode demorar um instante para
+  entrar na busca. `Ctrl+F` (`⌘F` no macOS) foca o campo, `Esc` ou o **✕** limpam o texto.
 - **App**: os chips coloridos ligam e desligam cada app.
 - **Período**: *Tudo*, *Hoje*, *7 dias*, *30 dias* ou *Mais antigas*, pela data da
   última atividade da conversa.

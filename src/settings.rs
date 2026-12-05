@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 pub struct Settings {
     /// `system`, `light` ou `dark`.
     pub theme: String,
-    /// Chaves das fontes ligadas; vazio significa todas.
-    pub sources: Vec<String>,
+    /// Chaves das fontes ligadas; `None` significa todas.
+    pub sources: Option<Vec<String>>,
     pub project: Option<String>,
     /// Chave de [`Period`](crate::Period).
     pub period: String,
@@ -22,7 +22,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: "system".to_string(),
-            sources: Vec::new(),
+            sources: None,
             project: None,
             period: "any".to_string(),
             window: None,
@@ -66,7 +66,7 @@ mod tests {
     fn round_trips_and_fills_missing_fields() {
         let settings = Settings {
             theme: "light".to_string(),
-            sources: vec!["claude".to_string(), "goose".to_string()],
+            sources: Some(vec!["claude".to_string(), "goose".to_string()]),
             project: Some("/tmp/projeto".to_string()),
             period: "week".to_string(),
             window: Some([1100.0, 700.0]),
@@ -77,7 +77,7 @@ mod tests {
         let partial = serde_json::from_str::<Settings>(r#"{"theme":"dark"}"#).unwrap();
         assert_eq!(partial.theme, "dark");
         assert_eq!(partial.period, "any");
-        assert!(partial.sources.is_empty());
+        assert!(partial.sources.is_none());
         assert_eq!(partial.window, None);
     }
 }
