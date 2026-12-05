@@ -188,7 +188,7 @@ fn insert_rows(tx: &rusqlite::Transaction, table: &str, rows: &[serde_json::Valu
         let Some(object) = row.as_object() else {
             continue;
         };
-        let names: Vec<String> = object.keys().map(|k| format!("\"{k}\"")).collect();
+        let names: Vec<String> = object.keys().map(|k| quote_ident(k)).collect();
         let marks: Vec<String> = (1..=object.len()).map(|i| format!("?{i}")).collect();
         let values: Vec<Sql> = object
             .values()
@@ -210,7 +210,8 @@ fn insert_rows(tx: &rusqlite::Transaction, table: &str, rows: &[serde_json::Valu
             .collect();
         tx.execute(
             &format!(
-                "INSERT INTO {table} ({}) VALUES ({})",
+                "INSERT INTO {} ({}) VALUES ({})",
+                quote_ident(table),
                 names.join(", "),
                 marks.join(", ")
             ),
@@ -219,6 +220,12 @@ fn insert_rows(tx: &rusqlite::Transaction, table: &str, rows: &[serde_json::Valu
         .with_context(|| format!("reinserir em {table}"))?;
     }
     Ok(())
+}
+
+/// Nome de tabela/coluna entre aspas, com aspas internas dobradas: o snapshot
+/// é um JSON em disco e não pode virar SQL arbitrário se for adulterado.
+fn quote_ident(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
 }
 
 fn to_hex(bytes: &[u8]) -> String {
@@ -246,9 +253,25 @@ pub fn restore(entry: &TrashEntry) -> Result<()> {
 
     let file = info.get("file").and_then(|f| {
         let original = PathBuf::from(f.get("original")?.as_str()?);
-        let kept = entry.path.with_file_name(f.get("kept")?.as_str()?);
-        Some((kept, original))
+        let kept = f.get("kept")?.as_str()?;
+        Some((kept.to_string(), original))
     });
+    let file = match file {
+        Some((kept, original)) => {
+            // Só um nome simples ao lado do snapshot, nunca `../` ou caminho absoluto.
+            anyhow::ensure!(
+                !kept.is_empty() && kept == safe_name(&kept) && kept != "." && kept != "..",
+                "nome de arquivo inválido no snapshot: {kept}"
+            );
+            anyhow::ensure!(
+                original.is_absolute(),
+                "caminho original inválido: {}",
+                original.display()
+            );
+            Some((entry.path.with_file_name(kept), original))
+        }
+        None => None,
+    };
     if let Some((kept, original)) = &file {
         anyhow::ensure!(
             kept.exists(),
@@ -302,8 +325,14 @@ pub fn restore(entry: &TrashEntry) -> Result<()> {
             std::fs::remove_file(kept)?;
         }
     }
-    if let Some(tx) = tx {
-        tx.commit()?;
+    if let Some(tx) = tx
+        && let Err(err) = tx.commit()
+    {
+        // Desfaz a volta do arquivo para não deixar a conversa pela metade.
+        if let Some((kept, original)) = &file {
+            let _ = std::fs::rename(original, kept);
+        }
+        return Err(err.into());
     }
 
     std::fs::remove_file(&entry.path)?;
@@ -373,5 +402,39 @@ mod restore_tests {
         assert!(restore(&entry).is_err());
         assert!(snapshot.exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn rejects_tampered_snapshot() {
+        let dir = std::env::temp_dir().join(format!("chathist-tamper-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let snapshot = dir.join("x.json");
+        let entry = TrashEntry {
+            path: snapshot.clone(),
+            source: Source::Claude,
+            id: "x".into(),
+            title: String::new(),
+            project: String::new(),
+            trashed_at: String::new(),
+            transcript: String::new(),
+        };
+        for kept in ["../x.jsonl", "/etc/passwd", "a/b.jsonl", ".."] {
+            std::fs::write(
+                &snapshot,
+                serde_json::json!({
+                    "restore": { "file": { "original": dir.join("o"), "kept": kept } }
+                })
+                .to_string(),
+            )
+            .unwrap();
+            assert!(restore(&entry).is_err(), "aceitou {kept}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn quotes_identifiers() {
+        assert_eq!(quote_ident("part"), "\"part\"");
+        assert_eq!(quote_ident("a\"; DROP"), "\"a\"\"; DROP\"");
     }
 }

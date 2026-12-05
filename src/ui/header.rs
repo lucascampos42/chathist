@@ -211,7 +211,8 @@ pub(crate) fn theme_switch(ui: &mut Ui, preference: &mut egui::ThemePreference) 
         let rect = slot(i as f32);
         let response = ui
             .interact(rect, ui.scope_id().with(("theme", i)), Sense::click())
-            .on_hover_text(hint);
+            .on_hover_text(hint)
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
         let active = *preference == value;
         let color = if active {
             theme::accent()
@@ -281,6 +282,7 @@ pub(crate) fn help_button(ui: &mut Ui) -> Response {
 /// Botão redondo de 32 px com um único glifo, usado no cabeçalho.
 pub(crate) fn round_button(ui: &mut Ui, glyph: &str, font: egui::FontId) -> Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     let hovered = response.hovered();
     ui.painter().circle(
         rect.center(),

@@ -520,94 +520,97 @@ pub(crate) fn session_row(
     let response = Frame::new()
         .fill(fill)
         .inner_margin(Margin {
-            left: 22,
-            right: 22,
-            top: 13,
-            bottom: 13,
+            left: 16,
+            right: 14,
+            top: 7,
+            bottom: 7,
         })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let text_width = (ui.available_width() - 32.0).max(80.0);
+            let mut trash_button = |ui: &mut Ui| {
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::hover());
+                let over = ui.rect_contains_pointer(rect);
+                if over {
+                    ui.painter().rect_filled(rect, 5.0, theme::hover());
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                let color = if over {
+                    theme::danger()
+                } else {
+                    Color32::from_rgba_unmultiplied(
+                        theme::danger().r(),
+                        theme::danger().g(),
+                        theme::danger().b(),
+                        150,
+                    )
+                };
+                trash_glyph(ui, rect, color);
+                trash_rect = Some(rect);
+            };
             ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(text_width);
-                    ui.horizontal(|ui| {
-                        if let Some(checked) = check {
-                            checkbox(ui, checked);
-                        }
+                if let Some(checked) = check {
+                    checkbox(ui, checked);
+                }
+                let reserve = if check.is_none() { 28.0 } else { 0.0 };
+                let width = (ui.available_width() - reserve).max(60.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(width, 20.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
                         ui.add(
                             Label::new(
                                 RichText::new(session.title_or_id())
-                                    .font(theme::ui(15.0))
+                                    .font(theme::ui(14.0))
                                     .color(theme::text()),
                             )
                             .truncate(),
                         );
-                    });
-                    ui.add_space(5.0);
-                    ui.horizontal(|ui| {
-                        let (rect, _) =
-                            ui.allocate_exact_size(egui::vec2(7.0, 7.0), Sense::hover());
-                        ui.painter().circle_filled(
-                            rect.center(),
-                            3.0,
-                            theme::source_color(session.source),
-                        );
-                        let reserve = 88.0;
-                        let width = (ui.available_width() - reserve).max(60.0);
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(width, 18.0),
-                            Layout::left_to_right(Align::Center),
-                            |ui| {
-                                ui.add(
-                                    Label::new(
-                                        RichText::new(session.project_name())
-                                            .font(theme::mono(12.5))
-                                            .color(theme::dim()),
-                                    )
-                                    .truncate(),
-                                );
-                                if !meta.is_empty() {
-                                    ui.add(
-                                        Label::new(
-                                            RichText::new(format!("· {meta}"))
-                                                .font(theme::mono(11.0))
-                                                .color(theme::faint()),
-                                        )
-                                        .truncate(),
-                                    );
-                                }
-                            },
-                        );
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.add(Label::new(
-                                RichText::new(session.updated_short())
-                                    .font(theme::mono(11.0))
-                                    .color(theme::faint()),
-                            ));
-                        });
-                    });
-                });
-
+                    },
+                );
                 if check.is_none() {
-                    let (rect, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), Sense::hover());
-                    let over = ui.rect_contains_pointer(rect);
-                    if over {
-                        ui.painter().rect_filled(rect, 5.0, theme::hover());
-                    }
-                    let color = if over {
-                        theme::danger()
-                    } else {
-                        Color32::from_rgba_unmultiplied(
-                            theme::danger().r(),
-                            theme::danger().g(),
-                            theme::danger().b(),
-                            150,
-                        )
-                    };
-                    trash_glyph(ui, rect, color);
-                    trash_rect = Some(rect);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        trash_button(ui);
+                    });
                 }
+            });
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(7.0, 7.0), Sense::hover());
+                ui.painter()
+                    .circle_filled(rect.center(), 3.0, theme::source_color(session.source));
+                let reserve = 88.0;
+                let width = (ui.available_width() - reserve).max(60.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(width, 18.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.add(
+                            Label::new(
+                                RichText::new(session.project_name())
+                                    .font(theme::mono(12.5))
+                                    .color(theme::dim()),
+                            )
+                            .truncate(),
+                        );
+                        if !meta.is_empty() {
+                            ui.add(
+                                Label::new(
+                                    RichText::new(format!("· {meta}"))
+                                        .font(theme::mono(11.0))
+                                        .color(theme::faint()),
+                                )
+                                .truncate(),
+                            );
+                        }
+                    },
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add(Label::new(
+                        RichText::new(session.updated_short())
+                            .font(theme::mono(11.0))
+                            .color(theme::faint()),
+                    ));
+                });
             });
         })
         .response;

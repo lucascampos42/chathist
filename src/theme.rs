@@ -262,6 +262,7 @@ pub fn apply_palette(ctx: &Context, light: bool) {
         };
         visuals.override_text_color = Some(text());
         visuals.panel_fill = bg();
+        visuals.interact_cursor = Some(egui::CursorIcon::PointingHand);
         visuals.window_fill = raised();
         visuals.window_stroke = Stroke::new(1.0, hairline());
         visuals.window_corner_radius = 14.into();

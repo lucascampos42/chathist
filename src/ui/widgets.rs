@@ -47,6 +47,7 @@ pub(crate) fn trash_button(ui: &mut Ui) -> Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(30.0, 24.0), Sense::click());
     if response.hovered() {
         ui.painter().rect_filled(rect, 6.0, theme::hover());
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     trash_glyph(ui, rect, theme::danger());
     response
@@ -133,4 +134,41 @@ pub(crate) fn checkbox(ui: &mut Ui, checked: bool) {
             Stroke::new(1.6, theme::bg()),
         ));
     }
+}
+
+/// Onda curta no ponto do clique, em qualquer elemento clicável (os que mostram
+/// a mãozinha). Desenhada por cima de tudo, some em ~0,35 s.
+pub(crate) fn click_ripple(ctx: &egui::Context) {
+    const DURATION: f64 = 0.35;
+    let id = egui::Id::unique("click-ripple");
+    let now = ctx.input(|i| i.time);
+
+    let clicked = ctx.input(|i| i.pointer.primary_clicked());
+    let clickable = ctx.output(|o| o.cursor_icon) == egui::CursorIcon::PointingHand;
+    if clicked
+        && clickable
+        && let Some(pos) = ctx.input(|i| i.pointer.interact_pos())
+    {
+        ctx.data_mut(|d| d.insert_temp(id, (pos, now)));
+    }
+
+    let Some((pos, start)) = ctx.data(|d| d.get_temp::<(egui::Pos2, f64)>(id)) else {
+        return;
+    };
+    let t = ((now - start) / DURATION) as f32;
+    if t >= 1.0 {
+        ctx.data_mut(|d| d.remove::<(egui::Pos2, f64)>(id));
+        return;
+    }
+    let ease = 1.0 - (1.0 - t).powi(3);
+    let accent = theme::accent();
+    let alpha = ((1.0 - t) * 90.0) as u8;
+    let color = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), alpha);
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::unique("click-ripple-layer"),
+    ));
+    painter.circle_filled(pos, 4.0 + 14.0 * ease, color.gamma_multiply(0.5));
+    painter.circle_stroke(pos, 4.0 + 18.0 * ease, Stroke::new(1.5, color));
+    ctx.request_repaint();
 }

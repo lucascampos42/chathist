@@ -29,17 +29,31 @@ pub(crate) fn save_markdown(
         .take(8)
         .collect::<Vec<_>>()
         .join("-");
+    // O id vem dos arquivos dos outros apps: higieniza para não sair da pasta.
     let name = if slug.is_empty() {
-        session.id.clone()
+        crate::sources::safe_name(&session.id)
     } else {
         slug
     };
-    let mut path = dir.join(format!("chathist-{name}.md"));
-    let mut n = 2;
-    while path.exists() {
-        path = dir.join(format!("chathist-{name}-{n}.md"));
-        n += 1;
+    // `create_new` falha se o arquivo já existir: nunca sobrescreve nada.
+    for n in 1..1000 {
+        let path = if n == 1 {
+            dir.join(format!("chathist-{name}.md"))
+        } else {
+            dir.join(format!("chathist-{name}-{n}.md"))
+        };
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                std::io::Write::write_all(&mut file, markdown.as_bytes())?;
+                return Ok(path);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err.into()),
+        }
     }
-    std::fs::write(&path, markdown)?;
-    Ok(path)
+    anyhow::bail!("arquivos demais com o mesmo nome em {}", dir.display())
 }

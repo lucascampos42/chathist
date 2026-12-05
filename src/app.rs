@@ -556,6 +556,7 @@ impl eframe::App for App {
         self.confirm_modal(&ctx);
         self.purge_modal(&ctx);
         self.empty_trash_modal(&ctx);
+        crate::ui::widgets::click_ripple(&ctx);
     }
 }
 
