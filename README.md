@@ -36,10 +36,64 @@ tudo numa lista só, ordenada pela última atividade.
 
 ## Instalação
 
+Instala o binário `chathist` em `~/.cargo/bin` (no Windows, `%USERPROFILE%\.cargo\bin`):
+
 ```sh
 git clone https://github.com/lucascampos42/chathist.git
 cd chathist
 cargo install --path .
+```
+
+Depois é só rodar `chathist`.
+
+## Build
+
+### Desenvolvimento
+
+```sh
+cargo run              # compila em modo debug e abre o app
+cargo test             # roda os testes
+cargo clippy           # lint
+```
+
+### Release
+
+```sh
+cargo build --release
+```
+
+O executável sai em:
+
+| Sistema | Arquivo |
+|---|---|
+| Linux | `target/release/chathist` |
+| macOS | `target/release/chathist` |
+| Windows | `target\release\chathist.exe` |
+
+É um binário único, sem dependências além das bibliotecas gráficas do sistema: dá
+para copiar para qualquer pasta do `PATH`.
+
+### Compilar para outro sistema
+
+A forma mais simples é compilar em cada sistema. Para gerar o `.exe` do Windows a
+partir do Linux, com o MinGW instalado (`mingw-w64-gcc` no Arch,
+`gcc-mingw-w64-x86-64` no Debian/Ubuntu):
+
+```sh
+rustup target add x86_64-pc-windows-gnu
+cargo build --release --target x86_64-pc-windows-gnu
+# target/x86_64-pc-windows-gnu/release/chathist.exe
+```
+
+No macOS, para um binário que roda em Intel e Apple Silicon:
+
+```sh
+rustup target add x86_64-apple-darwin aarch64-apple-darwin
+cargo build --release --target x86_64-apple-darwin
+cargo build --release --target aarch64-apple-darwin
+lipo -create -output chathist \
+  target/x86_64-apple-darwin/release/chathist \
+  target/aarch64-apple-darwin/release/chathist
 ```
 
 ## Uso
@@ -112,6 +166,11 @@ No Windows o comando sai no formato do PowerShell (`cd '<projeto>'; claude --res
 
 O Antigravity não tem linha de comando para retomar uma conversa; nesse caso
 o app mostra um aviso em vez do comando.
+
+## Ajuda
+
+O botão **?** no canto superior direito (ou `F1`) abre uma janela com as funções do
+app e todos os atalhos de teclado.
 
 ## Tema
 

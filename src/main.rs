@@ -1,8 +1,12 @@
 mod model;
+mod settings;
 mod sources;
 mod theme;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use egui::{
@@ -18,9 +22,13 @@ fn main() -> eframe::Result {
         return Ok(());
     }
 
+    let settings = settings::Settings::load();
+    let theme = theme_preference(&settings.theme);
+    let size = settings.window.unwrap_or([1280.0, 820.0]);
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1280.0, 820.0])
+            .with_inner_size(size)
             .with_min_inner_size([900.0, 520.0])
             .with_title("chathist"),
         ..Default::default()
@@ -29,14 +37,21 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "chathist",
         options,
-        Box::new(|cc| {
+        Box::new(move |cc| {
             theme::apply(&cc.egui_ctx);
-            let theme = egui::ThemePreference::System;
             cc.egui_ctx.set_theme(theme);
             theme::apply_palette(&cc.egui_ctx, theme::resolve(&cc.egui_ctx, theme));
-            Ok(Box::new(App::new(theme)))
+            Ok(Box::new(App::new(cc, settings)))
         }),
     )
+}
+
+fn theme_preference(key: &str) -> egui::ThemePreference {
+    match key {
+        "light" => egui::ThemePreference::Light,
+        "dark" => egui::ThemePreference::Dark,
+        _ => egui::ThemePreference::System,
+    }
 }
 
 fn handle_cli() -> bool {
@@ -114,18 +129,36 @@ struct App {
     trash_selected: Option<std::path::PathBuf>,
     purge: Option<std::path::PathBuf>,
     empty_trash: bool,
+    help: bool,
     theme: egui::ThemePreference,
+    ctx: egui::Context,
+    /// Texto das conversas em minúsculas, para buscar no conteúdo.
+    index: Arc<Mutex<HashMap<String, String>>>,
+    /// Reloads incrementam isto; um índice antigo não sobrescreve o novo.
+    index_epoch: Arc<AtomicU64>,
+    saved: settings::Settings,
+    last_save: Instant,
+    frames: u32,
 }
 
 impl App {
-    fn new(theme: egui::ThemePreference) -> Self {
+    fn new(cc: &eframe::CreationContext<'_>, settings: settings::Settings) -> Self {
+        let enabled = if settings.sources.is_empty() {
+            Source::ALL.to_vec()
+        } else {
+            Source::ALL
+                .iter()
+                .copied()
+                .filter(|source| settings.sources.iter().any(|key| key == source.key()))
+                .collect()
+        };
         let mut app = Self {
             sessions: Vec::new(),
             warnings: Vec::new(),
             filter: String::new(),
-            project_filter: None,
-            period: Period::Any,
-            enabled: Source::ALL.to_vec(),
+            project_filter: settings.project.clone(),
+            period: Period::from_key(&settings.period),
+            enabled,
             selected: None,
             detail: None,
             hovered: None,
@@ -138,9 +171,19 @@ impl App {
             trash_selected: None,
             purge: None,
             empty_trash: false,
-            theme,
+            help: false,
+            theme: theme_preference(&settings.theme),
+            ctx: cc.egui_ctx.clone(),
+            index: Arc::new(Mutex::new(HashMap::new())),
+            index_epoch: Arc::new(AtomicU64::new(0)),
+            saved: settings,
+            last_save: Instant::now(),
+            frames: 0,
         };
         app.reload();
+        if let Ok(term) = std::env::var("CHATHIST_SEARCH") {
+            app.filter = term;
+        }
         app
     }
 
@@ -165,6 +208,76 @@ impl App {
         let sessions = &self.sessions;
         self.checked
             .retain(|key| sessions.iter().any(|s| &s.key() == key));
+
+        self.start_index();
+    }
+
+    /// Lê a transcrição de todas as conversas fora da thread da UI; a busca
+    /// passa a achar pelo texto assim que o índice fica pronto.
+    fn start_index(&self) {
+        let epoch = self.index_epoch.fetch_add(1, Ordering::Relaxed) + 1;
+        let index = self.index.clone();
+        let epochs = self.index_epoch.clone();
+        let sessions = self.sessions.clone();
+        let ctx = self.ctx.clone();
+
+        std::thread::spawn(move || {
+            let mut map = HashMap::new();
+            for session in sessions {
+                let mut text = sources::detail_text(&session).unwrap_or_default();
+                // shortcut: sessão gigante fica indexada só no começo; aumentar se doer.
+                if text.len() > 1 << 20 {
+                    text.truncate(text.floor_char_boundary(1 << 20));
+                }
+                text.push_str(&session.preview);
+                map.insert(session.key(), text.to_lowercase());
+            }
+            if epochs.load(Ordering::Relaxed) == epoch {
+                if let Ok(mut guard) = index.lock() {
+                    *guard = map;
+                }
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    fn snapshot(&self) -> settings::Settings {
+        settings::Settings {
+            theme: match self.theme {
+                egui::ThemePreference::Light => "light",
+                egui::ThemePreference::Dark => "dark",
+                egui::ThemePreference::System => "system",
+            }
+            .to_string(),
+            sources: self
+                .enabled
+                .iter()
+                .map(|source| source.key().to_string())
+                .collect(),
+            project: self.project_filter.clone(),
+            period: self.period.key().to_string(),
+            window: Some(
+                self.ctx
+                    .input(|i| i.content_rect().size())
+                    .into(),
+            ),
+        }
+    }
+
+    /// Grava as preferências um instante depois da última mudança, para não
+    /// escrever um arquivo a cada tecla.
+    fn persist_settings(&mut self) {
+        let due = self.last_save + Duration::from_millis(800);
+        if let Some(remaining) = due.checked_duration_since(Instant::now()) {
+            // Acorda a UI no vencimento; sem isso o app pode ficar parado e nunca salvar.
+            self.ctx.request_repaint_after(remaining);
+            return;
+        }
+        self.last_save = Instant::now();
+        let current = self.snapshot();
+        if current != self.saved && current.save().is_ok() {
+            self.saved = current;
+        }
     }
 
     fn load_trash(&mut self) {
@@ -205,6 +318,7 @@ impl App {
     fn filtered(&self) -> Vec<usize> {
         let needle = self.filter.trim().to_lowercase();
         let now = chrono::Local::now();
+        let index = self.index.lock().ok();
         self.sessions
             .iter()
             .enumerate()
@@ -217,12 +331,147 @@ impl App {
             .filter(|(_, s)| self.period.contains(s.updated, now))
             .filter(|(_, s)| {
                 needle.is_empty()
-                    || s.title.to_lowercase().contains(&needle)
-                    || s.project.to_lowercase().contains(&needle)
-                    || s.id.to_lowercase().contains(&needle)
+                    || matches_query(s, &needle, index.as_ref().and_then(|map| map.get(&s.key())))
             })
             .map(|(i, _)| i)
             .collect()
+    }
+
+    /// Janela de ajuda: o que o app faz e todos os atalhos de teclado.
+    fn show_help(&mut self, ctx: &egui::Context) {
+        let cmd = if cfg!(target_os = "macos") {
+            "⌘"
+        } else {
+            "Ctrl"
+        };
+        let features: [(&str, &str); 6] = [
+            (
+                "Buscar e filtrar",
+                "Busca por título, projeto ou id; filtros por app, período e projeto.",
+            ),
+            (
+                "Ler",
+                "Clique numa conversa para ver a transcrição completa.",
+            ),
+            (
+                "Reabrir",
+                "Copie o comando que retoma a conversa no app de origem.",
+            ),
+            (
+                "Excluir",
+                "Lixeira na linha, Selecionar para várias ou lixeira do projeto no filtro.",
+            ),
+            (
+                "Lixeira",
+                "Nada é apagado na hora: releia, apague de vez ou esvazie.",
+            ),
+            (
+                "Tema",
+                "Siga o sistema ou escolha claro ou escuro no canto superior.",
+            ),
+        ];
+        let shortcuts: Vec<(Vec<&str>, &str)> = vec![
+            (vec![cmd, "F"], "Focar a busca"),
+            (
+                vec!["Esc"],
+                "Limpar a busca / sair da seleção ou da lixeira",
+            ),
+            (vec!["Delete"], "Excluir a conversa aberta ou as marcadas"),
+            (vec!["Enter"], "Confirmar a exclusão (Espaço também)"),
+            (vec!["Esc"], "Cancelar uma confirmação"),
+            (vec!["F1"], "Abrir ou fechar esta ajuda"),
+        ];
+
+        let response = egui::Modal::new(egui::Id::unique("help"))
+            .frame(
+                Frame::new()
+                    .fill(theme::raised())
+                    .stroke(Stroke::new(1.0, theme::hairline()))
+                    .corner_radius(14)
+                    .inner_margin(Margin::same(26)),
+            )
+            .show(ctx, |ui| {
+                ui.set_width(520.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Como usar o chathist")
+                            .font(theme::display(22.0))
+                            .color(theme::text()),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui
+                            .add(
+                                Button::new(
+                                    RichText::new("✕").font(theme::ui(13.0)).color(theme::dim()),
+                                )
+                                .frame(false),
+                            )
+                            .on_hover_text("Fechar (Esc)")
+                            .clicked()
+                        {
+                            self.help = false;
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(
+                        "Conversas locais de OpenCode, Claude Code, Codex, Goose e Antigravity.",
+                    )
+                    .font(theme::ui(13.0))
+                    .color(theme::dim()),
+                );
+
+                ui.add_space(18.0);
+                section_title(ui, "Funções");
+                for (name, text) in features {
+                    ui.horizontal_top(|ui| {
+                        ui.add_sized(
+                            [120.0, 20.0],
+                            Label::new(
+                                RichText::new(name)
+                                    .font(theme::ui(13.5))
+                                    .color(theme::text()),
+                            ),
+                        );
+                        ui.add(
+                            Label::new(
+                                RichText::new(text)
+                                    .font(theme::ui(13.0))
+                                    .color(theme::dim()),
+                            )
+                            .wrap(),
+                        );
+                    });
+                    ui.add_space(4.0);
+                }
+
+                ui.add_space(14.0);
+                section_title(ui, "Atalhos");
+                for (keys, text) in &shortcuts {
+                    ui.horizontal(|ui| {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(120.0, 24.0),
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                for key in keys {
+                                    keycap(ui, key);
+                                }
+                            },
+                        );
+                        ui.label(
+                            RichText::new(*text)
+                                .font(theme::ui(13.0))
+                                .color(theme::dim()),
+                        );
+                    });
+                    ui.add_space(2.0);
+                }
+            });
+        if response.should_close() {
+            self.help = false;
+        }
     }
 
     fn has_filters(&self) -> bool {
@@ -284,7 +533,7 @@ impl App {
                         egui::TextEdit::singleline(&mut self.filter)
                             .id(id)
                             .hint_text(
-                                RichText::new("Buscar por título, projeto ou id")
+                                RichText::new("Buscar no título, no projeto e na conversa")
                                     .color(theme::faint()),
                             )
                             .font(theme::ui(14.0))
@@ -663,7 +912,19 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.ensure_detail();
+        self.persist_settings();
         let ctx = ui.ctx().clone();
+
+        if let Ok(path) = std::env::var("CHATHIST_SCREENSHOT") {
+            self.frames += 1;
+            if self.frames == 100 {
+                let path = path.clone();
+                ctx.request_screenshot(move |image| write_ppm(&path, &image));
+            }
+            if self.frames < 160 {
+                ctx.request_repaint();
+            }
+        }
 
         // Follow live OS theme changes while in "Sistema".
         if self.theme == egui::ThemePreference::System
@@ -675,19 +936,32 @@ impl eframe::App for App {
             }
         }
 
-        if self.confirm.is_none()
+        if ctx.input(|i| i.key_pressed(egui::Key::F1)) {
+            self.help = !self.help;
+        }
+        if self.help {
+            self.show_help(&ctx);
+        }
+
+        if !self.help
+            && self.confirm.is_none()
             && self.selecting
             && ctx.input(|i| i.key_pressed(egui::Key::Escape))
         {
             self.exit_selecting();
         }
 
-        if self.confirm.is_none() && self.trash && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if !self.help
+            && self.confirm.is_none()
+            && self.trash
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        {
             self.trash = false;
             self.trash_selected = None;
         }
 
-        if self.confirm.is_none()
+        if !self.help
+            && self.confirm.is_none()
             && self.purge.is_none()
             && !self.empty_trash
             && self.trash
@@ -697,7 +971,8 @@ impl eframe::App for App {
             self.purge = self.trash_selected.clone();
         }
 
-        if self.confirm.is_none()
+        if !self.help
+            && self.confirm.is_none()
             && !self.trash
             && !ctx.text_edit_focused()
             && ctx.input(|i| i.key_pressed(egui::Key::Delete))
@@ -739,6 +1014,10 @@ impl eframe::App for App {
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_space(20.0);
+                        if help_button(ui).clicked() {
+                            self.help = true;
+                        }
+                        ui.add_space(8.0);
                         let refresh = Button::new(
                             RichText::new("⟳  Atualizar")
                                 .font(theme::ui(12.5))
@@ -1844,6 +2123,26 @@ impl Period {
         }
     }
 
+    fn key(self) -> &'static str {
+        match self {
+            Period::Any => "any",
+            Period::Today => "today",
+            Period::Week => "week",
+            Period::Month => "month",
+            Period::Older => "older",
+        }
+    }
+
+    fn from_key(key: &str) -> Period {
+        match key {
+            "today" => Period::Today,
+            "week" => Period::Week,
+            "month" => Period::Month,
+            "older" => Period::Older,
+            _ => Period::Any,
+        }
+    }
+
     /// `updated` em milissegundos; "Hoje" segue o dia do calendário local.
     fn contains(self, updated: i64, now: chrono::DateTime<chrono::Local>) -> bool {
         let day = chrono::Duration::days(1);
@@ -1858,6 +2157,14 @@ impl Period {
             Period::Older => age > (day * 30).num_milliseconds(),
         }
     }
+}
+
+/// Título, projeto, id ou o texto da conversa (já em minúsculas).
+fn matches_query(session: &Session, needle: &str, text: Option<&String>) -> bool {
+    session.title.to_lowercase().contains(needle)
+        || session.project.to_lowercase().contains(needle)
+        || session.id.to_lowercase().contains(needle)
+        || text.is_some_and(|text| text.contains(needle))
 }
 
 fn period_chip(ui: &mut Ui, label: &str, active: bool) -> Response {
@@ -2178,6 +2485,55 @@ fn theme_icon(
     }
 }
 
+fn help_button(ui: &mut Ui) -> Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), Sense::click());
+    let hovered = response.hovered();
+    ui.painter().circle(
+        rect.center(),
+        14.0,
+        if hovered {
+            theme::hover()
+        } else {
+            theme::raised()
+        },
+        Stroke::new(1.0, theme::hairline()),
+    );
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        "?",
+        theme::display(15.0),
+        if hovered { theme::text() } else { theme::dim() },
+    );
+    response.on_hover_text("Ajuda e atalhos (F1)")
+}
+
+fn section_title(ui: &mut Ui, text: &str) {
+    ui.label(
+        RichText::new(text.to_uppercase())
+            .font(theme::ui(11.0))
+            .color(theme::faint()),
+    );
+    ui.add_space(6.0);
+}
+
+fn keycap(ui: &mut Ui, key: &str) {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(key.to_string(), theme::mono(11.5), theme::text());
+    let size = egui::vec2(galley.size().x + 12.0, 22.0).max(egui::vec2(22.0, 22.0));
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter().rect(
+        rect,
+        5.0,
+        theme::bg(),
+        Stroke::new(1.0, theme::hairline()),
+        StrokeKind::Inside,
+    );
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, theme::text());
+}
+
 fn trash_button(ui: &mut Ui) -> Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(30.0, 24.0), Sense::click());
     if response.hovered() {
@@ -2462,4 +2818,33 @@ mod tests {
         assert_eq!(parsed[2].role, Role::Assistant);
         assert!(parsed[2].text.contains("## detalhe"));
     }
+
+    #[test]
+    fn query_matches_metadata_and_transcript() {
+        let session = Session {
+            source: Source::Claude,
+            id: "abc-123".to_string(),
+            title: "Corrigir o parser".to_string(),
+            project: "/home/eu/dev/chathist".to_string(),
+            updated: 0,
+            preview: String::new(),
+        };
+        assert!(matches_query(&session, "parser", None));
+        assert!(matches_query(&session, "chathist", None));
+        assert!(matches_query(&session, "abc", None));
+        assert!(!matches_query(&session, "borboleta", None));
+
+        let text = "discutimos o bug do sqlite na sessão".to_string();
+        assert!(matches_query(&session, "sqlite", Some(&text)));
+        assert!(!matches_query(&session, "sqlite", None));
+    }
+}
+
+fn write_ppm(path: &str, image: &egui::ColorImage) {
+    let [w, h] = image.resolution();
+    let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
+    for pixel in image.pixels() {
+        out.extend_from_slice(&[pixel.r(), pixel.g(), pixel.b()]);
+    }
+    let _ = std::fs::write(path, out);
 }
