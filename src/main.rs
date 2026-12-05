@@ -868,7 +868,12 @@ impl eframe::App for App {
                                 .as_deref()
                                 .map(Session::project_label)
                                 .unwrap_or_else(|| "Todos os projetos".to_string());
-                            let width = (ui.available_width() - 4.0).max(120.0);
+                            let trash_room = if self.project_filter.is_some() {
+                                34.0
+                            } else {
+                                0.0
+                            };
+                            let width = (ui.available_width() - 4.0 - trash_room).max(120.0);
                             egui::ComboBox::from_id_salt("project-filter")
                                 .selected_text(
                                     RichText::new(selected)
@@ -896,6 +901,21 @@ impl eframe::App for App {
                                         response.on_hover_text(path);
                                     }
                                 });
+                            if let Some(project) = self.project_filter.clone() {
+                                let keys: Vec<String> = self
+                                    .sessions
+                                    .iter()
+                                    .filter(|s| s.project == project)
+                                    .map(|s| s.key())
+                                    .collect();
+                                let trash = trash_button(ui).on_hover_text(format!(
+                                    "Mover as {} conversas deste projeto para a lixeira",
+                                    keys.len()
+                                ));
+                                if trash.clicked() && !keys.is_empty() {
+                                    self.confirm = Some(Confirm::Many(keys));
+                                }
+                            }
                         });
                     });
 
@@ -1002,8 +1022,10 @@ impl eframe::App for App {
                         bottom: 18,
                     })
                     .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                            // Botões ficam no topo à direita; o título ocupa o resto
+                            // da largura e quebra linha sem empurrá-los para baixo.
+                            ui.horizontal(|ui| {
                                 let mut trash = trash_button(ui);
                                 if self.confirm.is_none() {
                                     trash = trash.on_hover_text("Mover para a lixeira (Delete)");
@@ -1025,17 +1047,18 @@ impl eframe::App for App {
                                     reload_detail = true;
                                 }
                             });
+                            ui.add_space(16.0);
+                            ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
+                                ui.add(
+                                    Label::new(
+                                        RichText::new(session.title_or_id())
+                                            .font(theme::display(27.0))
+                                            .color(theme::TEXT),
+                                    )
+                                    .wrap(),
+                                );
+                            });
                         });
-
-                        ui.add_space(10.0);
-                        ui.add(
-                            Label::new(
-                                RichText::new(session.title_or_id())
-                                    .font(theme::display(27.0))
-                                    .color(theme::TEXT),
-                            )
-                            .wrap(),
-                        );
                         if !session.project.is_empty() {
                             ui.add_space(4.0);
                             ui.add(
