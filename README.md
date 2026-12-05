@@ -37,6 +37,9 @@ tudo numa lista só, ordenada pela última atividade.
 - 🔒 **Local e somente leitura**: suas conversas nunca saem da máquina e os dados
   dos apps só mudam quando você exclui algo. A única conexão é uma consulta aos
   releases do GitHub ao abrir, para avisar de versão nova (dá para desligar).
+- 🧰 **Essenciais**: uma aba com MCPs e skills que valem a pena (Context7, GitHub,
+  Playwright, Code Review, Superpowers…) e o comando de instalação pronto para Claude Code,
+  OpenCode, Codex e Gemini CLI. Lista fixa e curada: nada do seu histórico é lido.
 - 💻 **Multiplataforma**: Linux, macOS e Windows, com interface gráfica e um modo de
   linha de comando para scripts (`--list`, `--dump`).
 
@@ -96,8 +99,8 @@ compila Linux, Windows e macOS e publica o release com os arquivos e o `SHA256SU
 Tags com hífen (ex. `v0.3.0-beta.1`) viram *pre-release*.
 
 ```sh
-git tag v0.2.0
-git push origin v0.2.0
+git tag v0.3.0
+git push origin v0.3.0
 ```
 
 ### Desenvolvimento
@@ -296,6 +299,24 @@ projeto, data, id e todas as mensagens:
 O botão **?** no canto superior direito (ou `F1`) abre uma janela com as funções do
 app e todos os atalhos de teclado.
 
+## Essenciais
+
+A aba **Essenciais**, no topo, é uma vitrine fixa de MCPs e skills recomendados,
+agrupados por categoria (Documentação, Código e Git, Navegador e testes, Web, Arquivos,
+Produtividade e skills de design, código, fluxo de trabalho e documentos). Cada item mostra o que faz, por que usar, a fonte oficial e o
+comando de instalação para o agente escolhido:
+
+| Agente | Servidor local | Servidor remoto |
+|---|---|---|
+| Claude Code | `claude mcp add <nome> -- <comando>` | `claude mcp add --transport http <nome> <url>` |
+| OpenCode | `opencode mcp add <nome> -- <comando>` | `opencode mcp add <nome> --url <url>` |
+| Codex | `codex mcp add <nome> -- <comando>` | `codex mcp add <nome> --url <url>` |
+| Gemini CLI | `gemini mcp add <nome> <comando>` | `gemini mcp add --transport http <nome> <url>` |
+
+Skills são instaladas como plugins do Claude Code (`/plugin install …`). O app **só copia**
+o comando, nunca executa nada. O catálogo fica em `src/essentials.rs` e é revisado a
+cada versão; sugestões são bem-vindas em issues.
+
 ## Atualizações
 
 Ao abrir, o app consulta a lista de releases públicos no GitHub (sem enviar nenhum
@@ -326,13 +347,21 @@ Todos os filtros se combinam:
   entrar na busca. Ao abrir uma conversa, os trechos encontrados aparecem
   destacados, a transcrição rola até o primeiro e o topo mostra quantas ocorrências
   há. `Ctrl+F` (`⌘F` no macOS) foca o campo, `Esc` ou o **✕** limpam o texto.
-- **App**: os chips coloridos ligam e desligam cada app.
-- **Período**: *Tudo*, *Hoje*, *7 dias*, *30 dias* ou *Mais antigas*, pela data da
-  última atividade da conversa.
-- **Projeto**: o seletor mostra só as conversas daquele diretório; a lixeira ao lado
-  move todas as conversas do projeto para a lixeira.
+Abaixo da busca fica uma linha de pílulas, uma por filtro. Cada uma abre um menu, fica
+destacada quando sai do padrão e mostra o valor escolhido. Em painel estreito, as
+pílulas quebram linha sozinhas.
 
-Com qualquer filtro ativo aparece **Limpar filtros**, que volta tudo ao padrão.
+- **Apps**: caixas de seleção com o número de conversas de cada app, mais *Todos* e
+  *Nenhum*.
+- **Período**: *Tudo*, *Hoje*, *7 dias*, *30 dias* ou *Mais antigas*, pela data da
+  última atividade, com a contagem de cada um.
+- **Projeto**: busca no topo do menu e os projetos com mais conversas primeiro. Com um
+  projeto escolhido, o menu oferece mover todas as conversas dele para a lixeira.
+- **Ordenar**: mais recentes, mais antigas, nome ou mais mensagens.
+
+Com qualquer filtro ativo, aparece embaixo uma etiqueta para cada um (`7 dias ✕`,
+`codesdevs ✕`, a busca digitada…). O **✕** remove só aquele filtro e **Limpar**
+remove todos.
 
 ## Exclusão
 
@@ -381,6 +410,7 @@ MVP. Escopo atual: listar, filtrar por app, projeto e texto, ver transcrição, 
 ```
 src/
 ├── main.rs          # inicia o app
+├── essentials.rs    # catálogo da aba Essenciais
 ├── cli.rs           # --list, --dump, --help e --version
 ├── app.rs           # estado do app, recarga, índice da busca, teclado
 ├── filters.rs       # período e ordenação

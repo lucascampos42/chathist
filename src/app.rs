@@ -31,7 +31,21 @@ pub(crate) enum RowAction {
     Trash,
 }
 
+/// Aba do cabeçalho.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum View {
+    History,
+    Essentials,
+}
+
 pub(crate) struct App {
+    pub(crate) view: View,
+    /// Texto digitado no menu de projetos.
+    pub(crate) project_query: String,
+    /// Índice em `essentials::CATALOG` do item aberto.
+    pub(crate) essential: usize,
+    pub(crate) essential_agent: crate::essentials::Agent,
+    pub(crate) essential_kind: Option<crate::essentials::Kind>,
     pub(crate) sessions: Vec<Session>,
     pub(crate) warnings: Vec<String>,
     pub(crate) filter: String,
@@ -103,6 +117,11 @@ impl App {
                 .collect(),
         };
         let mut app = Self {
+            view: View::History,
+            project_query: String::new(),
+            essential: 0,
+            essential_agent: crate::essentials::Agent::Claude,
+            essential_kind: None,
             sessions: Vec::new(),
             warnings: Vec::new(),
             filter: String::new(),
@@ -139,7 +158,7 @@ impl App {
             index: Arc::new(Mutex::new(HashMap::new())),
             counts: Arc::new(Mutex::new(HashMap::new())),
             sort: SortBy::from_key(&settings.sort),
-            list_width: settings.list_width.unwrap_or(428.0),
+            list_width: settings.list_width.unwrap_or(440.0).max(400.0),
             index_epoch: Arc::new(AtomicU64::new(0)),
             index_version: Arc::new(AtomicU64::new(0)),
             index_capped: Arc::new(AtomicBool::new(false)),
@@ -508,7 +527,8 @@ impl App {
     }
 
     pub(crate) fn keyboard_nav(&mut self, ctx: &egui::Context) {
-        if self.trash
+        if self.view != View::History
+            || self.trash
             || self.help
             || self.confirm.is_some()
             || self.purge.is_some()

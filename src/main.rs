@@ -1,5 +1,6 @@
 mod app;
 mod cli;
+mod essentials;
 mod export;
 mod filters;
 mod model;

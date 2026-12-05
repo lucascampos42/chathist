@@ -7,8 +7,7 @@ use egui::{
 };
 
 use crate::app::*;
-use crate::filters::*;
-use crate::model::{self, Session, Source};
+use crate::model::{self, Session};
 use crate::theme;
 use crate::ui::widgets::*;
 
@@ -133,11 +132,15 @@ impl App {
 
         let panel = egui::Panel::left("list")
             .resizable(true)
-            .default_size(self.saved.list_width.unwrap_or(428.0))
-            .min_size(344.0)
-            .max_size(600.0)
+            .default_size(self.saved.list_width.unwrap_or(440.0).max(400.0))
+            .min_size(400.0)
+            .max_size(640.0)
             .frame(Frame::new().fill(theme::panel()).inner_margin(Margin::ZERO))
             .show(ui, |ui| {
+                if self.view == View::Essentials {
+                    self.essentials_panel(ui);
+                    return;
+                }
                 if self.trash {
                     self.trash_panel(ui);
                     return;
@@ -152,8 +155,10 @@ impl App {
                     })
                     .show(ui, |ui| {
                         self.search_field(ui);
+                        ui.add_space(10.0);
+                        self.filter_bar(ui);
 
-                        ui.add_space(12.0);
+                        ui.add_space(14.0);
                         ui.horizontal(|ui| {
                             ui.label(
                                 RichText::new("Conversas")
@@ -166,25 +171,6 @@ impl App {
                                     .font(theme::mono(11.0))
                                     .color(theme::faint()),
                             );
-                            ui.add_space(4.0);
-                            ui.menu_button(
-                                RichText::new(format!("{} ▾", self.sort.label()))
-                                    .font(theme::ui(12.0))
-                                    .color(theme::faint()),
-                                |ui| {
-                                    for option in SortBy::ALL {
-                                        if ui
-                                            .selectable_label(self.sort == option, option.label())
-                                            .clicked()
-                                        {
-                                            self.sort = option;
-                                            ui.close();
-                                        }
-                                    }
-                                },
-                            )
-                            .response
-                            .on_hover_text("Ordenar a lista");
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 let label = if self.selecting {
                                     "Cancelar"
@@ -293,128 +279,6 @@ impl App {
                                     }
                                 });
                             });
-                        }
-
-                        ui.add_space(10.0);
-                        ui.horizontal_wrapped(|ui| {
-                            for source in Source::ALL {
-                                let count = self.source_count(source);
-                                if count == 0 {
-                                    continue;
-                                }
-                                let active = self.enabled.contains(&source);
-                                if chip(ui, source, active).clicked() {
-                                    if active {
-                                        self.enabled.retain(|s| *s != source);
-                                    } else {
-                                        self.enabled.push(source);
-                                    }
-                                }
-                            }
-                        });
-
-                        ui.add_space(8.0);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(
-                                RichText::new("período")
-                                    .font(theme::ui(11.5))
-                                    .color(theme::faint()),
-                            );
-                            ui.add_space(2.0);
-                            for period in Period::ALL {
-                                if period_chip(ui, period.label(), self.period == period).clicked()
-                                {
-                                    self.period = period;
-                                }
-                            }
-                        });
-
-                        ui.add_space(10.0);
-                        let projects = self.projects_cache.clone();
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new("projeto")
-                                    .font(theme::ui(11.5))
-                                    .color(theme::faint()),
-                            );
-                            ui.add_space(2.0);
-                            let selected = self
-                                .project_filter
-                                .as_deref()
-                                .map(Session::project_label)
-                                .unwrap_or_else(|| "Todos os projetos".to_string());
-                            let trash_room = if self.project_filter.is_some() {
-                                34.0
-                            } else {
-                                0.0
-                            };
-                            let width = (ui.available_width() - 4.0 - trash_room).max(120.0);
-                            egui::ComboBox::from_id_salt("project-filter")
-                                .selected_text(
-                                    RichText::new(selected)
-                                        .font(theme::ui(12.0))
-                                        .color(theme::text()),
-                                )
-                                .width(width)
-                                .show_ui(ui, |ui| {
-                                    if ui
-                                        .selectable_label(
-                                            self.project_filter.is_none(),
-                                            "Todos os projetos",
-                                        )
-                                        .clicked()
-                                    {
-                                        self.project_filter = None;
-                                    }
-                                    for (path, label) in &projects {
-                                        let active =
-                                            self.project_filter.as_deref() == Some(path.as_str());
-                                        let response = ui.selectable_label(active, label);
-                                        if response.clicked() {
-                                            self.project_filter = Some(path.clone());
-                                        }
-                                        response.on_hover_text(path);
-                                    }
-                                });
-                            if let Some(project) = self.project_filter.clone() {
-                                let trash = trash_button(ui).on_hover_text(format!(
-                                    "Mover as {} conversas deste projeto para a lixeira",
-                                    self.project_size(&project)
-                                ));
-                                if trash.clicked() {
-                                    let keys: Vec<String> = self
-                                        .sessions
-                                        .iter()
-                                        .filter(|s| s.project == project)
-                                        .map(|s| s.key())
-                                        .collect();
-                                    if !keys.is_empty() {
-                                        self.confirm = Some(Confirm::Many(keys));
-                                    }
-                                }
-                            }
-                        });
-                        if self.has_filters() {
-                            ui.add_space(4.0);
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(ui.available_width(), 20.0),
-                                Layout::right_to_left(Align::Center),
-                                |ui| {
-                                    if ui
-                                        .add(
-                                            Button::new(
-                                                RichText::new("Limpar filtros")
-                                                    .font(theme::ui(12.0))
-                                                    .color(theme::accent()),
-                                            )
-                                            .frame(false),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.clear_filters();
-                                    }
-                                },
-                            );
                         }
                     });
 
@@ -746,27 +610,6 @@ pub(crate) fn group_header(ui: &mut Ui, label: &str, first: bool) {
     ui.add_space(2.0);
 }
 
-pub(crate) fn chip(ui: &mut Ui, source: Source, active: bool) -> Response {
-    let color = theme::source_color(source);
-    let text_color = if active { color } else { theme::faint() };
-    let fill = if active {
-        Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 24)
-    } else {
-        Color32::TRANSPARENT
-    };
-    ui.add(
-        Button::new(
-            RichText::new(source.label())
-                .font(theme::ui(12.0))
-                .color(text_color),
-        )
-        .fill(fill)
-        .stroke(Stroke::NONE)
-        .corner_radius(20)
-        .min_size(egui::vec2(0.0, 25.0)),
-    )
-}
-
 pub(crate) fn period_chip(ui: &mut Ui, label: &str, active: bool) -> Response {
     let (text, fill, stroke) = if active {
         (theme::accent(), theme::accent_soft(), Stroke::NONE)
@@ -789,6 +632,7 @@ pub(crate) fn period_chip(ui: &mut Ui, label: &str, active: bool) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Source;
 
     #[test]
     fn row_height_matches_the_virtualized_constant() {

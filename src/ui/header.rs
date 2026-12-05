@@ -21,13 +21,18 @@ impl App {
                     brand_mark(ui, 32.0);
                     ui.add_space(10.0);
                     wordmark(ui, 20.0).on_hover_text(format!("chathist {VERSION}"));
-                    ui.add_space(10.0);
-                    pill(
-                        ui,
-                        "arquivo local de conversas",
-                        theme::dim(),
-                        theme::raised(),
-                    );
+                    ui.add_space(16.0);
+                    // Divisória fina entre a marca e as abas.
+                    let (sep, _) = ui.allocate_exact_size(egui::vec2(1.0, 22.0), Sense::hover());
+                    ui.painter().rect_filled(sep, 0.0, theme::hairline());
+                    ui.add_space(12.0);
+                    if let Some(view) = view_tabs(ui, self.view) {
+                        self.view = view;
+                        if view == View::Essentials {
+                            self.trash = false;
+                        }
+                        self.status.clear();
+                    }
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_space(20.0);
@@ -188,7 +193,7 @@ pub(crate) fn brand_mark(ui: &mut Ui, side: f32) {
 
 /// Letreiro "Chathist" como no banner: "Chat" na cor do texto e "hist" na cor
 /// de destaque.
-/// Versão do Cargo.toml, ex.: "v0.2.0".
+/// Versão do Cargo.toml, ex.: "v0.3.0".
 pub(crate) const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 
 pub(crate) fn wordmark(ui: &mut Ui, size: f32) -> Response {
@@ -348,4 +353,72 @@ pub(crate) fn round_button(ui: &mut Ui, glyph: &str, font: egui::FontId) -> Resp
         if hovered { theme::text() } else { theme::dim() },
     );
     response
+}
+
+/// Abas Histórico / Essenciais: texto simples e um sublinhado na cor de
+/// destaque, colado na borda de baixo do cabeçalho, que desliza até a ativa.
+fn view_tabs(ui: &mut Ui, current: View) -> Option<View> {
+    const TABS: [(View, &str, &str); 2] = [
+        (View::History, "Histórico", "Suas conversas com os agentes"),
+        (
+            View::Essentials,
+            "Essenciais",
+            "MCPs e skills que valem a pena, com o comando de instalação",
+        ),
+    ];
+    let header_bottom = ui.max_rect().bottom();
+    let mut chosen = None;
+    let mut rects = Vec::new();
+
+    for (i, (view, label, hint)) in TABS.into_iter().enumerate() {
+        if i > 0 {
+            ui.add_space(6.0);
+        }
+        let active = current == view;
+        let galley = ui
+            .painter()
+            .layout_no_wrap(label.to_string(), theme::ui(14.0), theme::text());
+        let size = egui::vec2(galley.size().x + 24.0, 34.0);
+        let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+        let response = response
+            .on_hover_text(hint)
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, active, label));
+
+        if response.hovered() && !active {
+            ui.painter().rect_filled(rect, 7.0, theme::hover());
+        }
+        let color = if active {
+            theme::text()
+        } else if response.hovered() {
+            theme::dim()
+        } else {
+            theme::faint()
+        };
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            theme::ui(14.0),
+            color,
+        );
+        if response.clicked() && !active {
+            chosen = Some(view);
+        }
+        rects.push(rect);
+    }
+
+    // Sublinhado animado sob a aba ativa.
+    let index = TABS.iter().position(|(v, _, _)| *v == current).unwrap_or(0);
+    let target = rects[index];
+    let ctx = ui.ctx().clone();
+    let left = ctx.animate_value_with_time(egui::Id::unique("view-tab-left"), target.left(), 0.18);
+    let right =
+        ctx.animate_value_with_time(egui::Id::unique("view-tab-right"), target.right(), 0.18);
+    let bar = egui::Rect::from_min_max(
+        egui::pos2(left + 10.0, header_bottom - 2.5),
+        egui::pos2(right - 10.0, header_bottom),
+    );
+    ui.painter().rect_filled(bar, 2.0, theme::accent());
+    chosen
 }

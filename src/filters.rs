@@ -89,6 +89,16 @@ impl SortBy {
         }
     }
 
+    /// Rótulo curto para a pílula da barra de filtros.
+    pub(crate) fn short_label(self) -> &'static str {
+        match self {
+            SortBy::Recent => "Recentes",
+            SortBy::Oldest => "Antigas",
+            SortBy::Name => "Nome",
+            SortBy::Longest => "Maiores",
+        }
+    }
+
     pub(crate) fn key(self) -> &'static str {
         match self {
             SortBy::Recent => "recent",
