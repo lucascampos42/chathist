@@ -357,7 +357,7 @@ impl App {
         let features: [(&str, &str); 6] = [
             (
                 "Buscar e filtrar",
-                "Busca por título, projeto ou id; filtros por app, período e projeto.",
+                "Busca por título, projeto, id ou texto; filtros por app, período e projeto.",
             ),
             (
                 "Ler",
@@ -480,6 +480,30 @@ impl App {
                     });
                     ui.add_space(2.0);
                 }
+
+                ui.add_space(12.0);
+                ui.separator();
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("chathist · MIT")
+                            .font(theme::ui(11.5))
+                            .color(theme::faint()),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.hyperlink_to(
+                            RichText::new("Lucas Campos")
+                                .font(theme::ui(11.5))
+                                .color(theme::dim()),
+                            "https://github.com/lucascampos42",
+                        );
+                        ui.label(
+                            RichText::new("desenvolvido por")
+                                .font(theme::ui(11.5))
+                                .color(theme::faint()),
+                        );
+                    });
+                });
             });
         if response.should_close() {
             self.help = false;
