@@ -573,43 +573,46 @@ impl eframe::App for App {
         let mut trash_now: Option<String> = None;
 
         egui::Panel::top("header")
-            .exact_size(72.0)
-            .frame(Frame::new().fill(theme::BG).inner_margin(Margin::ZERO))
+            .exact_size(60.0)
+            .frame(Frame::new().fill(theme::PANEL).inner_margin(Margin::ZERO))
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
-                    ui.add_space(24.0);
-                    let (mark, _) = ui.allocate_exact_size(egui::vec2(4.0, 28.0), Sense::hover());
-                    ui.painter().rect_filled(mark, 2.0, theme::ACCENT);
-                    ui.add_space(13.0);
+                    ui.add_space(20.0);
+                    brand_mark(ui);
+                    ui.add_space(10.0);
                     ui.label(
                         RichText::new("chathist")
-                            .font(theme::display(27.0))
+                            .font(theme::display(19.0))
                             .color(theme::TEXT),
                     );
-                    ui.add_space(13.0);
-                    let (line, _) = ui.allocate_exact_size(egui::vec2(1.0, 21.0), Sense::hover());
-                    ui.painter().rect_filled(line, 0.0, theme::HAIRLINE);
-                    ui.add_space(13.0);
-                    ui.label(
-                        RichText::new("arquivo local de conversas")
-                            .font(theme::ui(12.5))
-                            .color(theme::DIM),
-                    );
+                    ui.add_space(10.0);
+                    pill(ui, "arquivo local de conversas", theme::DIM, theme::RAISED);
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.add_space(24.0);
+                        ui.add_space(20.0);
                         let refresh = Button::new(
-                            RichText::new("Atualizar")
+                            RichText::new("⟳  Atualizar")
                                 .font(theme::ui(12.5))
-                                .color(theme::DIM),
+                                .color(theme::TEXT),
                         )
-                        .fill(Color32::TRANSPARENT)
+                        .fill(theme::RAISED)
                         .stroke(Stroke::new(1.0, theme::HAIRLINE))
-                        .corner_radius(7)
-                        .min_size(egui::vec2(0.0, 30.0));
-                        if ui.add(refresh).clicked() {
+                        .corner_radius(9)
+                        .min_size(egui::vec2(0.0, 32.0));
+                        if ui
+                            .add(refresh)
+                            .on_hover_text("Reler as conversas de todos os apps")
+                            .clicked()
+                        {
                             self.reload();
                         }
+                        ui.add_space(8.0);
+                        pill(
+                            ui,
+                            &format!("{} conversas", self.sessions.len()),
+                            theme::ACCENT,
+                            theme::ACCENT_SOFT,
+                        );
                     });
                 });
 
@@ -1262,7 +1265,10 @@ impl eframe::App for App {
                     });
 
                     if decision.is_none() {
-                        if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        let confirm = ctx.input(|i| {
+                            i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Space)
+                        });
+                        if confirm {
                             decision = Some(true);
                         } else if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                             decision = Some(false);
@@ -1359,7 +1365,10 @@ impl eframe::App for App {
                     });
 
                     if decision.is_none() {
-                        if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        let confirm = ctx.input(|i| {
+                            i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Space)
+                        });
+                        if confirm {
                             decision = Some(true);
                         } else if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                             decision = Some(false);
@@ -1451,7 +1460,10 @@ impl eframe::App for App {
                     });
 
                     if decision.is_none() {
-                        if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        let confirm = ctx.input(|i| {
+                            i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Space)
+                        });
+                        if confirm {
                             decision = Some(true);
                         } else if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                             decision = Some(false);
@@ -1790,6 +1802,41 @@ fn session_row(
     };
 
     (response, action)
+}
+
+/// Logo: quadrado arredondado na cor de destaque com um balão de conversa.
+fn brand_mark(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, 9.0, theme::ACCENT);
+    let bubble =
+        egui::Rect::from_center_size(rect.center() - egui::vec2(0.0, 1.5), egui::vec2(16.0, 11.0));
+    painter.rect_filled(bubble, 4.0, theme::PANEL);
+    let tail = vec![
+        egui::pos2(bubble.left() + 3.5, bubble.bottom() - 1.0),
+        egui::pos2(bubble.left() + 8.5, bubble.bottom() - 1.0),
+        egui::pos2(bubble.left() + 3.0, bubble.bottom() + 4.0),
+    ];
+    painter.add(egui::Shape::convex_polygon(
+        tail,
+        theme::PANEL,
+        Stroke::NONE,
+    ));
+    for dx in [-4.0, 0.0, 4.0] {
+        painter.circle_filled(bubble.center() + egui::vec2(dx, 0.0), 1.3, theme::ACCENT);
+    }
+}
+
+/// Etiqueta arredondada com texto pequeno, na altura do texto.
+fn pill(ui: &mut Ui, text: &str, color: Color32, fill: Color32) {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), theme::ui(11.5), color);
+    let size = galley.size() + egui::vec2(20.0, 9.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter().rect_filled(rect, rect.height() / 2.0, fill);
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, color);
 }
 
 fn trash_button(ui: &mut Ui) -> Response {
