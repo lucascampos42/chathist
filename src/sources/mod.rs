@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 
-use crate::model::{Message, Session, transcript};
+use crate::model::{Message, Session, Source, transcript};
 
 pub struct Listing {
     pub sessions: Vec<Session>,
@@ -67,6 +67,100 @@ pub fn trash(session: &Session) -> Result<PathBuf> {
 pub fn trash_root() -> Result<PathBuf> {
     let base = directories::BaseDirs::new().context("diretório home não encontrado")?;
     Ok(base.data_dir().join("chathist").join("trash"))
+}
+
+/// A conversation moved to the trash: the JSON snapshot plus, for some apps,
+/// the raw file kept beside it.
+#[derive(Clone)]
+pub struct TrashEntry {
+    pub path: PathBuf,
+    pub source: Source,
+    pub id: String,
+    pub title: String,
+    pub project: String,
+    pub trashed_at: String,
+    pub transcript: String,
+}
+
+impl TrashEntry {
+    pub fn project_name(&self) -> String {
+        Session::project_label(&self.project)
+    }
+
+    pub fn title_or_id(&self) -> &str {
+        if !self.title.is_empty() {
+            &self.title
+        } else if !self.id.is_empty() {
+            &self.id
+        } else {
+            "(sem título)"
+        }
+    }
+
+    pub fn trashed_short(&self) -> String {
+        chrono::DateTime::parse_from_rfc3339(&self.trashed_at)
+            .map(|when| {
+                when.with_timezone(&chrono::Local)
+                    .format("%d/%m %H:%M")
+                    .to_string()
+            })
+            .unwrap_or_default()
+    }
+}
+
+pub fn trash_entries() -> Vec<TrashEntry> {
+    let Ok(root) = trash_root() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+
+    for source in Source::ALL {
+        let Ok(dir) = std::fs::read_dir(root.join(source.key())) else {
+            continue;
+        };
+        for file in dir.flatten() {
+            let path = file.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+                continue;
+            }
+            let Ok(raw) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
+                continue;
+            };
+            let text = |name: &str| {
+                value
+                    .get(name)
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            out.push(TrashEntry {
+                source,
+                id: text("id"),
+                title: text("title"),
+                project: text("project"),
+                trashed_at: text("trashed_at"),
+                transcript: text("transcript"),
+                path,
+            });
+        }
+    }
+
+    out.sort_by(|a, b| b.trashed_at.cmp(&a.trashed_at));
+    out
+}
+
+/// Removes the snapshot and any raw file kept next to it. Irreversible.
+pub fn purge(entry: &TrashEntry) -> Result<()> {
+    for ext in ["json", "jsonl", "db"] {
+        let path = entry.path.with_extension(ext);
+        if path.exists() {
+            std::fs::remove_file(&path).with_context(|| format!("apagar {}", path.display()))?;
+        }
+    }
+    Ok(())
 }
 
 /// Writes a self-contained JSON snapshot (metadata + full transcript) so a

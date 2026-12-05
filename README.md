@@ -102,7 +102,8 @@ Nada é apagado de verdade:
 1. um JSON com metadados + transcrição vai para a lixeira (`<lixeira>/<app>/`, veja acima);
 2. o arquivo/registro original é movido ou removido.
 
-Para recuperar, abra o JSON. Para apagar de vez, remova a pasta da lixeira.
+Para recuperar, abra o JSON ou use a **Lixeira** do app. Para apagar de vez, use
+**Apagar de vez** ou **Esvaziar** na Lixeira.
 Feche o app original antes de excluir — com ele aberto a sessão pode continuar na UI.
 
 ## Excluir várias
@@ -115,6 +116,13 @@ A tecla `Delete` também funciona: no modo normal abre a confirmação da conver
 aberta; no modo de seleção, das conversas marcadas. Com a confirmação aberta,
 `Enter` move para a lixeira e `Esc` cancela. O ícone de lixeira também aparece
 no lado direito de cada linha da lista.
+
+## Lixeira
+
+O botão **Lixeira**, ao lado de **Selecionar**, abre as conversas excluídas com a
+transcrição salva, o app, o projeto e a data da exclusão. Clicar em uma delas mostra
+o texto; **Apagar de vez** remove só aquela, e **Esvaziar** remove todas de uma vez.
+As duas ações pedem confirmação. O caminho da pasta aparece no topo da Lixeira.
 
 ## Estado
 

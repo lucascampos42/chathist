@@ -11,6 +11,7 @@ use egui::{
 };
 
 use model::{Message, Role, Session, Source};
+use sources::TrashEntry;
 
 fn main() -> eframe::Result {
     if handle_cli() {
@@ -104,6 +105,11 @@ struct App {
     checked: BTreeSet<String>,
     status: String,
     confirm: Option<Confirm>,
+    trash: bool,
+    trash_entries: Vec<TrashEntry>,
+    trash_selected: Option<std::path::PathBuf>,
+    purge: Option<std::path::PathBuf>,
+    empty_trash: bool,
 }
 
 impl App {
@@ -121,6 +127,11 @@ impl App {
             checked: BTreeSet::new(),
             status: String::new(),
             confirm: None,
+            trash: false,
+            trash_entries: Vec::new(),
+            trash_selected: None,
+            purge: None,
+            empty_trash: false,
         };
         app.reload();
         app
@@ -147,6 +158,15 @@ impl App {
         let sessions = &self.sessions;
         self.checked
             .retain(|key| sessions.iter().any(|s| &s.key() == key));
+    }
+
+    fn load_trash(&mut self) {
+        self.trash_entries = sources::trash_entries();
+        if let Some(path) = &self.trash_selected
+            && !self.trash_entries.iter().any(|entry| &entry.path == path)
+        {
+            self.trash_selected = None;
+        }
     }
 
     fn ensure_detail(&mut self) {
@@ -262,6 +282,248 @@ impl App {
         self.exit_selecting();
         self.reload();
     }
+
+    fn trash_panel(&mut self, ui: &mut Ui) {
+        let mut back = false;
+        let mut open = None;
+        let root = sources::trash_root()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+
+        Frame::new()
+            .inner_margin(Margin {
+                left: 22,
+                right: 22,
+                top: 16,
+                bottom: 14,
+            })
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Lixeira")
+                            .font(theme::ui(12.5))
+                            .color(theme::DIM),
+                    );
+                    ui.add_space(5.0);
+                    ui.label(
+                        RichText::new(format!("{}", self.trash_entries.len()))
+                            .font(theme::mono(11.0))
+                            .color(theme::FAINT),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui
+                            .add(
+                                Button::new(
+                                    RichText::new("Voltar")
+                                        .font(theme::ui(12.0))
+                                        .color(theme::FAINT),
+                                )
+                                .frame(false),
+                            )
+                            .on_hover_text("Voltar às conversas (Esc)")
+                            .clicked()
+                        {
+                            back = true;
+                        }
+                        ui.add_space(12.0);
+                        let empty = self.trash_entries.is_empty();
+                        let esvaziar = Button::new(
+                            RichText::new("Esvaziar")
+                                .font(theme::ui(12.0))
+                                .color(if empty { theme::FAINT } else { theme::DANGER }),
+                        )
+                        .frame(false);
+                        if ui
+                            .add_enabled(!empty, esvaziar)
+                            .on_hover_text("Apagar tudo da lixeira de vez")
+                            .clicked()
+                        {
+                            self.empty_trash = true;
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                ui.add(
+                    Label::new(
+                        RichText::new(&root)
+                            .font(theme::mono(10.5))
+                            .color(theme::FAINT),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text("Snapshots recuperáveis; nada é apagado de vez sem confirmação");
+            });
+
+        let top = ui.cursor().top();
+        ui.painter().hline(
+            ui.max_rect().x_range(),
+            top,
+            Stroke::new(1.0, theme::HAIRLINE),
+        );
+
+        if self.trash_entries.is_empty() {
+            ui.add_space(40.0);
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    RichText::new("Lixeira vazia")
+                        .font(theme::display(20.0))
+                        .color(theme::DIM),
+                );
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new("As conversas excluídas ficam aqui, com a transcrição salva.")
+                        .font(theme::ui(13.0))
+                        .color(theme::FAINT),
+                );
+            });
+        } else {
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.add_space(6.0);
+                    for entry in &self.trash_entries {
+                        let selected = self.trash_selected.as_deref() == Some(entry.path.as_path());
+                        if trash_row(ui, entry, selected).clicked() {
+                            open = Some(entry.path.clone());
+                        }
+                    }
+                });
+        }
+
+        if back {
+            self.trash = false;
+            self.trash_selected = None;
+        }
+        if let Some(path) = open {
+            self.trash_selected = Some(path);
+        }
+    }
+
+    fn trash_detail(&mut self, ui: &mut Ui) {
+        let entry = self
+            .trash_selected
+            .as_ref()
+            .and_then(|path| self.trash_entries.iter().find(|entry| &entry.path == path))
+            .cloned();
+
+        let Some(entry) = entry else {
+            let rect = ui.max_rect();
+            let center = rect.center();
+            ui.painter().text(
+                egui::pos2(center.x, center.y - 18.0),
+                egui::Align2::CENTER_CENTER,
+                "Escolha uma conversa na lixeira",
+                theme::display(24.0),
+                theme::DIM,
+            );
+            ui.painter().text(
+                egui::pos2(center.x, center.y + 16.0),
+                egui::Align2::CENTER_CENTER,
+                "Ela continua aqui, com a transcrição salva, até você apagar de vez.",
+                theme::ui(13.5),
+                theme::FAINT,
+            );
+            return;
+        };
+
+        Frame::new()
+            .inner_margin(Margin {
+                left: 34,
+                right: 34,
+                top: 20,
+                bottom: 18,
+            })
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let purge = Button::new(
+                            RichText::new("Apagar de vez")
+                                .font(theme::ui(12.5))
+                                .color(theme::DANGER),
+                        )
+                        .fill(Color32::TRANSPARENT)
+                        .stroke(Stroke::new(1.0, theme::HAIRLINE))
+                        .corner_radius(7)
+                        .min_size(egui::vec2(0.0, 30.0));
+                        if ui.add(purge).clicked() {
+                            self.purge = Some(entry.path.clone());
+                        }
+                    });
+                });
+
+                ui.add_space(10.0);
+                ui.add(
+                    Label::new(
+                        RichText::new(entry.title_or_id())
+                            .font(theme::display(27.0))
+                            .color(theme::TEXT),
+                    )
+                    .wrap(),
+                );
+                if !entry.project.is_empty() {
+                    ui.add_space(4.0);
+                    ui.add(
+                        Label::new(
+                            RichText::new(&entry.project)
+                                .font(theme::mono(11.5))
+                                .color(theme::FAINT),
+                        )
+                        .truncate(),
+                    );
+                }
+
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let color = theme::source_color(entry.source);
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(6.0, 6.0), Sense::hover());
+                    ui.painter().circle_filled(rect.center(), 3.0, color);
+                    ui.label(
+                        RichText::new(entry.source.label())
+                            .font(theme::ui(12.0))
+                            .color(color),
+                    );
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(format!("na lixeira em {}", entry.trashed_short()))
+                            .font(theme::ui(12.0))
+                            .color(theme::DIM),
+                    );
+                    ui.add_space(4.0);
+                    ui.add(
+                        Label::new(
+                            RichText::new(&entry.id)
+                                .font(theme::mono(11.0))
+                                .color(theme::FAINT),
+                        )
+                        .truncate(),
+                    );
+                });
+            });
+
+        let rect = ui.max_rect();
+        ui.painter().hline(
+            rect.x_range(),
+            rect.top(),
+            Stroke::new(1.0, theme::HAIRLINE),
+        );
+
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let pad = 34.0;
+                let max_width = 760.0;
+                let extra = ((ui.available_width() - max_width - pad * 2.0) / 2.0).max(0.0);
+                ui.horizontal_top(|ui| {
+                    ui.add_space(pad + extra);
+                    ui.vertical(|ui| {
+                        ui.set_max_width(max_width);
+                        ui.add_space(18.0);
+                        transcript_ui(ui, &transcript_messages(&entry.transcript));
+                        ui.add_space(48.0);
+                    });
+                });
+            });
+    }
 }
 
 impl eframe::App for App {
@@ -276,7 +538,23 @@ impl eframe::App for App {
             self.exit_selecting();
         }
 
+        if self.confirm.is_none() && self.trash && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.trash = false;
+            self.trash_selected = None;
+        }
+
         if self.confirm.is_none()
+            && self.purge.is_none()
+            && !self.empty_trash
+            && self.trash
+            && !ctx.text_edit_focused()
+            && ctx.input(|i| i.key_pressed(egui::Key::Delete))
+        {
+            self.purge = self.trash_selected.clone();
+        }
+
+        if self.confirm.is_none()
+            && !self.trash
             && !ctx.text_edit_focused()
             && ctx.input(|i| i.key_pressed(egui::Key::Delete))
         {
@@ -349,10 +627,17 @@ impl eframe::App for App {
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.add_space(22.0);
-                    let total = self.sessions.len();
-                    let visible = self.filtered().len();
+                    let summary = if self.trash {
+                        format!("{} na lixeira", self.trash_entries.len())
+                    } else {
+                        format!(
+                            "{} de {} conversas",
+                            self.filtered().len(),
+                            self.sessions.len()
+                        )
+                    };
                     ui.label(
-                        RichText::new(format!("{visible} de {total} conversas"))
+                        RichText::new(summary)
                             .font(theme::mono(11.5))
                             .color(theme::FAINT),
                     );
@@ -397,6 +682,11 @@ impl eframe::App for App {
             .max_size(600.0)
             .frame(Frame::new().fill(theme::PANEL).inner_margin(Margin::ZERO))
             .show(ui, |ui| {
+                if self.trash {
+                    self.trash_panel(ui);
+                    return;
+                }
+
                 Frame::new()
                     .inner_margin(Margin {
                         left: 22,
@@ -461,6 +751,23 @@ impl eframe::App for App {
                                     } else {
                                         self.selecting = true;
                                     }
+                                }
+                                ui.add_space(12.0);
+                                if ui
+                                    .add(
+                                        Button::new(
+                                            RichText::new("Lixeira")
+                                                .font(theme::ui(12.0))
+                                                .color(theme::FAINT),
+                                        )
+                                        .frame(false),
+                                    )
+                                    .on_hover_text("Conversas movidas para a lixeira")
+                                    .clicked()
+                                {
+                                    self.trash = true;
+                                    self.selecting = false;
+                                    self.load_trash();
                                 }
                             });
                         });
@@ -677,6 +984,11 @@ impl eframe::App for App {
         egui::CentralPanel::default()
             .frame(Frame::new().fill(theme::BG).inner_margin(Margin::ZERO))
             .show(ui, |ui| {
+                if self.trash {
+                    self.trash_detail(ui);
+                    return;
+                }
+
                 let Some(session) = &selected else {
                     empty_detail(ui);
                     return;
@@ -946,7 +1258,353 @@ impl eframe::App for App {
                 }
             }
         }
+
+        if let Some(path) = self.purge.clone()
+            && let Some(entry) = self
+                .trash_entries
+                .iter()
+                .find(|entry| entry.path == path)
+                .cloned()
+        {
+            let mut decision: Option<bool> = None;
+
+            egui::Modal::new(egui::Id::unique("purge-confirm"))
+                .frame(
+                    Frame::new()
+                        .fill(theme::RAISED)
+                        .stroke(Stroke::new(1.0, theme::HAIRLINE))
+                        .corner_radius(14)
+                        .inner_margin(Margin::same(24)),
+                )
+                .show(&ctx, |ui| {
+                    ui.set_width(440.0);
+                    ui.label(
+                        RichText::new("Apagar definitivamente?")
+                            .font(theme::display(22.0))
+                            .color(theme::TEXT),
+                    );
+                    ui.add_space(10.0);
+                    ui.add(
+                        Label::new(
+                            RichText::new(entry.title_or_id())
+                                .font(theme::ui(14.5))
+                                .color(theme::TEXT),
+                        )
+                        .truncate(),
+                    );
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(
+                            "O snapshot e o arquivo guardado na lixeira serão removidos. \
+                             Não dá para desfazer.",
+                        )
+                        .font(theme::ui(12.5))
+                        .color(theme::DIM),
+                    );
+                    ui.add_space(18.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add(
+                                Button::new(
+                                    RichText::new("Cancelar")
+                                        .font(theme::ui(13.5))
+                                        .color(theme::DIM),
+                                )
+                                .fill(Color32::TRANSPARENT)
+                                .stroke(Stroke::new(1.0, theme::HAIRLINE))
+                                .corner_radius(7),
+                            )
+                            .clicked()
+                        {
+                            decision = Some(false);
+                        }
+                        if ui
+                            .add(
+                                Button::new(
+                                    RichText::new("Apagar")
+                                        .font(theme::ui(13.5))
+                                        .color(theme::BG),
+                                )
+                                .fill(theme::DANGER)
+                                .stroke(Stroke::NONE)
+                                .corner_radius(7),
+                            )
+                            .clicked()
+                        {
+                            decision = Some(true);
+                        }
+                    });
+
+                    if decision.is_none() {
+                        if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            decision = Some(true);
+                        } else if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                            decision = Some(false);
+                        }
+                    }
+                });
+
+            if let Some(confirmed) = decision {
+                self.purge = None;
+                if confirmed {
+                    self.status = match sources::purge(&entry) {
+                        Ok(()) => "Apagado definitivamente".to_string(),
+                        Err(err) => format!("Falha ao apagar: {err:#}"),
+                    };
+                    if self.trash_selected.as_deref() == Some(entry.path.as_path()) {
+                        self.trash_selected = None;
+                    }
+                    self.load_trash();
+                }
+            }
+        }
+
+        if self.empty_trash {
+            let count = self.trash_entries.len();
+            let mut decision: Option<bool> = None;
+
+            egui::Modal::new(egui::Id::unique("empty-trash-confirm"))
+                .frame(
+                    Frame::new()
+                        .fill(theme::RAISED)
+                        .stroke(Stroke::new(1.0, theme::HAIRLINE))
+                        .corner_radius(14)
+                        .inner_margin(Margin::same(24)),
+                )
+                .show(&ctx, |ui| {
+                    ui.set_width(440.0);
+                    ui.label(
+                        RichText::new("Esvaziar a lixeira?")
+                            .font(theme::display(22.0))
+                            .color(theme::TEXT),
+                    );
+                    ui.add_space(10.0);
+                    ui.label(
+                        RichText::new(format!("{count} conversa(s) serão apagadas de vez."))
+                            .font(theme::ui(14.5))
+                            .color(theme::TEXT),
+                    );
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(
+                            "Os snapshots e os arquivos guardados na lixeira serão removidos. \
+                             Não dá para desfazer.",
+                        )
+                        .font(theme::ui(12.5))
+                        .color(theme::DIM),
+                    );
+                    ui.add_space(18.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add(
+                                Button::new(
+                                    RichText::new("Cancelar")
+                                        .font(theme::ui(13.5))
+                                        .color(theme::DIM),
+                                )
+                                .fill(Color32::TRANSPARENT)
+                                .stroke(Stroke::new(1.0, theme::HAIRLINE))
+                                .corner_radius(7),
+                            )
+                            .clicked()
+                        {
+                            decision = Some(false);
+                        }
+                        if ui
+                            .add(
+                                Button::new(
+                                    RichText::new("Esvaziar")
+                                        .font(theme::ui(13.5))
+                                        .color(theme::BG),
+                                )
+                                .fill(theme::DANGER)
+                                .stroke(Stroke::NONE)
+                                .corner_radius(7),
+                            )
+                            .clicked()
+                        {
+                            decision = Some(true);
+                        }
+                    });
+
+                    if decision.is_none() {
+                        if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            decision = Some(true);
+                        } else if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                            decision = Some(false);
+                        }
+                    }
+                });
+
+            if let Some(confirmed) = decision {
+                self.empty_trash = false;
+                if confirmed {
+                    let mut failures = 0;
+                    for entry in &self.trash_entries {
+                        if sources::purge(entry).is_err() {
+                            failures += 1;
+                        }
+                    }
+                    self.status = if failures == 0 {
+                        format!("{count} conversa(s) apagada(s) de vez")
+                    } else {
+                        format!("{failures} falha(s) ao apagar")
+                    };
+                    self.trash_selected = None;
+                    self.load_trash();
+                }
+            }
+        }
     }
+}
+
+fn trash_row(ui: &mut Ui, entry: &TrashEntry, selected: bool) -> Response {
+    let fill = if selected {
+        theme::RAISED
+    } else {
+        Color32::TRANSPARENT
+    };
+
+    let response = Frame::new()
+        .fill(fill)
+        .inner_margin(Margin {
+            left: 22,
+            right: 22,
+            top: 13,
+            bottom: 13,
+        })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.add(
+                Label::new(
+                    RichText::new(entry.title_or_id())
+                        .font(theme::ui(15.0))
+                        .color(theme::TEXT),
+                )
+                .truncate(),
+            );
+            ui.add_space(5.0);
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(7.0, 7.0), Sense::hover());
+                ui.painter()
+                    .circle_filled(rect.center(), 3.0, theme::source_color(entry.source));
+                let meta = if entry.project.is_empty() {
+                    entry.source.label().to_string()
+                } else {
+                    format!("{} · {}", entry.source.label(), entry.project_name())
+                };
+                let reserve = 96.0;
+                let width = (ui.available_width() - reserve).max(60.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(width, 18.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.add(
+                            Label::new(
+                                RichText::new(meta)
+                                    .font(theme::mono(12.0))
+                                    .color(theme::DIM),
+                            )
+                            .truncate(),
+                        );
+                    },
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add(Label::new(
+                        RichText::new(entry.trashed_short())
+                            .font(theme::mono(11.0))
+                            .color(theme::FAINT),
+                    ));
+                });
+            });
+        })
+        .response;
+
+    if selected {
+        let rect = response.rect;
+        ui.painter().rect_filled(
+            egui::Rect::from_min_size(rect.left_top(), egui::vec2(2.0, rect.height())),
+            0,
+            theme::ACCENT,
+        );
+    }
+
+    ui.painter().hline(
+        response.rect.x_range(),
+        response.rect.bottom(),
+        Stroke::new(1.0, Color32::from_rgba_unmultiplied(0x23, 0x28, 0x31, 150)),
+    );
+
+    response.interact(Sense::click()).on_hover_text(format!(
+        "{}\n{}",
+        entry.source.label(),
+        entry.id
+    ))
+}
+
+/// Rebuilds messages from the plain transcript kept in a trash snapshot.
+fn transcript_messages(text: &str) -> Vec<Message> {
+    fn flush(out: &mut Vec<Message>, role: &mut Option<Role>, buffer: &mut String) {
+        if let Some(role) = role.take() {
+            let body = buffer.trim();
+            if !body.is_empty() {
+                out.push(Message {
+                    role,
+                    text: body.to_string(),
+                });
+            }
+            buffer.clear();
+        }
+    }
+
+    let mut out = Vec::new();
+    let mut role = None;
+    let mut buffer = String::new();
+
+    for line in text.lines() {
+        if let Some(marker) = line.strip_prefix("## ") {
+            match marker.trim() {
+                "USER" => {
+                    flush(&mut out, &mut role, &mut buffer);
+                    role = Some(Role::User);
+                }
+                "ASSISTANT" => {
+                    flush(&mut out, &mut role, &mut buffer);
+                    role = Some(Role::Assistant);
+                }
+                "SYSTEM" => {
+                    flush(&mut out, &mut role, &mut buffer);
+                    role = Some(Role::System);
+                }
+                "TOOL" => {
+                    flush(&mut out, &mut role, &mut buffer);
+                    role = Some(Role::Tool);
+                }
+                "CONVERSA" => {
+                    flush(&mut out, &mut role, &mut buffer);
+                    role = Some(Role::Other);
+                }
+                // Markdown headings inside a message are not turn markers.
+                _ => {
+                    buffer.push_str(line);
+                    buffer.push('\n');
+                }
+            }
+        } else if let Some(tool) = line.strip_prefix("[tool] ") {
+            flush(&mut out, &mut role, &mut buffer);
+            if !tool.trim().is_empty() {
+                out.push(Message {
+                    role: Role::Tool,
+                    text: tool.trim().to_string(),
+                });
+            }
+        } else {
+            buffer.push_str(line);
+            buffer.push('\n');
+        }
+    }
+    flush(&mut out, &mut role, &mut buffer);
+    out
 }
 
 fn chip(ui: &mut Ui, source: Source, active: bool) -> Response {
@@ -1363,4 +2021,32 @@ fn body_job(text: &str, size: f32, color: Color32) -> egui::text::LayoutJob {
         },
     );
     job
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::transcript;
+
+    #[test]
+    fn parses_transcript_snapshot() {
+        let messages = vec![
+            Message {
+                role: Role::User,
+                text: "oi".into(),
+            },
+            Message {
+                role: Role::Tool,
+                text: "shell".into(),
+            },
+            Message {
+                role: Role::Assistant,
+                text: "olá\n\n## detalhe".into(),
+            },
+        ];
+        let parsed = transcript_messages(&transcript(&messages));
+        assert_eq!(parsed.len(), 3);
+        assert_eq!(parsed[2].role, Role::Assistant);
+        assert!(parsed[2].text.contains("## detalhe"));
+    }
 }
