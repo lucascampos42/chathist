@@ -17,8 +17,15 @@ fn stores() -> Vec<(Source, PathBuf)> {
         (Source::AntigravityIde, gemini.join("antigravity-ide")),
     ]
     .into_iter()
-    .filter(|(_, dir)| dir.join("conversation_summaries.db").exists())
+    .filter(|(_, dir)| has_index(dir))
     .collect()
+}
+
+/// The IDE creates an empty placeholder before its index is usable.
+fn has_index(dir: &std::path::Path) -> bool {
+    std::fs::metadata(dir.join("conversation_summaries.db"))
+        .map(|meta| meta.len() > 0)
+        .unwrap_or(false)
 }
 
 fn store_for(source: Source) -> Result<PathBuf> {
@@ -38,51 +45,61 @@ fn open_index(store: &PathBuf) -> Result<Connection> {
 pub fn list() -> Result<Vec<Session>> {
     let mut out = Vec::new();
 
+    // One broken store (locked while the app is starting, for example) must not
+    // hide the sessions from the others.
     for (source, store) in stores() {
-        let conn = open_index(&store)?;
-        let mut stmt = conn.prepare(
-            "SELECT conversation_id,
-                    COALESCE(title, ''),
-                    COALESCE(preview, ''),
-                    COALESCE(workspace_uris, ''),
-                    COALESCE(last_modified_time, '')
-               FROM conversation_summaries
-              ORDER BY last_modified_time DESC",
-        )?;
-
-        let rows = stmt.query_map([], |row| {
-            let id: String = row.get(0)?;
-            let title: String = row.get(1)?;
-            let preview: String = row.get(2)?;
-            let workspace: String = row.get(3)?;
-            let updated: String = row.get(4)?;
-
-            let preview = preview.trim().to_string();
-            let title = if title.trim().is_empty() {
-                if preview.is_empty() {
-                    format!("conversa {}", &id[..id.len().min(8)])
-                } else {
-                    truncate(&preview, 120)
-                }
-            } else {
-                title
-            };
-
-            Ok(Session {
-                source,
-                title,
-                id,
-                project: project_from_uris(&workspace),
-                updated: parse_timestamp(&updated),
-                preview,
-            })
-        })?;
-
-        for row in rows {
-            out.push(row?);
+        if let Ok(mut found) = list_store(source, &store) {
+            out.append(&mut found);
         }
     }
 
+    Ok(out)
+}
+
+fn list_store(source: Source, store: &PathBuf) -> Result<Vec<Session>> {
+    let conn = open_index(store)?;
+    let mut stmt = conn.prepare(
+        "SELECT conversation_id,
+                COALESCE(title, ''),
+                COALESCE(preview, ''),
+                COALESCE(workspace_uris, ''),
+                COALESCE(last_modified_time, '')
+           FROM conversation_summaries
+          ORDER BY last_modified_time DESC",
+    )?;
+
+    let rows = stmt.query_map([], |row| {
+        let id: String = row.get(0)?;
+        let title: String = row.get(1)?;
+        let preview: String = row.get(2)?;
+        let workspace: String = row.get(3)?;
+        let updated: String = row.get(4)?;
+
+        let preview = preview.trim().to_string();
+        let title = if title.trim().is_empty() {
+            if preview.is_empty() {
+                format!("conversa {}", &id[..id.len().min(8)])
+            } else {
+                truncate(&preview, 120)
+            }
+        } else {
+            title
+        };
+
+        Ok(Session {
+            source,
+            title,
+            id,
+            project: project_from_uris(&workspace),
+            updated: parse_timestamp(&updated),
+            preview,
+        })
+    })?;
+
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
     Ok(out)
 }
 
