@@ -322,23 +322,6 @@ impl App {
                                     self.period = period;
                                 }
                             }
-                            if self.has_filters() {
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if ui
-                                        .add(
-                                            Button::new(
-                                                RichText::new("Limpar filtros")
-                                                    .font(theme::ui(12.0))
-                                                    .color(theme::accent()),
-                                            )
-                                            .frame(false),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.clear_filters();
-                                    }
-                                });
-                            }
                         });
 
                         ui.add_space(10.0);
@@ -404,6 +387,28 @@ impl App {
                                 }
                             }
                         });
+                        if self.has_filters() {
+                            ui.add_space(4.0);
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(ui.available_width(), 20.0),
+                                Layout::right_to_left(Align::Center),
+                                |ui| {
+                                    if ui
+                                        .add(
+                                            Button::new(
+                                                RichText::new("Limpar filtros")
+                                                    .font(theme::ui(12.0))
+                                                    .color(theme::accent()),
+                                            )
+                                            .frame(false),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.clear_filters();
+                                    }
+                                },
+                            );
+                        }
                     });
 
                 let top = ui.cursor().top();

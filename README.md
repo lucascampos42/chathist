@@ -31,6 +31,10 @@ tudo numa lista só, ordenada pela última atividade.
 - 💻 **Multiplataforma**: Linux, macOS e Windows, com interface gráfica e um modo de
   linha de comando para scripts (`--list`, `--dump`).
 
+<p align="center">
+  <img src="assets/screenshot.png" width="900" alt="Tela do chathist: lista de conversas com filtros por app, período e projeto à esquerda">
+</p>
+
 ## Requisitos
 
 - Rust 1.91+ (edition 2024)
