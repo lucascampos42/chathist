@@ -109,7 +109,7 @@ lipo -create -output chathist \
 
 ## Ícone e pacotes
 
-O ícone vem de `assets/logo.png` e fica em `assets/`: `icon.png` (1024×1024),
+O ícone vem de `assets/icon.svg` (o banner, de `assets/banner.svg`) e fica em `assets/`: `icon.png` (1024×1024),
 `icon.ico` (Windows) e `icon.icns` (macOS). Os PNGs por tamanho estão em
 `assets/icons/hicolor/`. Depois de trocar o logo, regere tudo com ImageMagick e
 python3 instalados:

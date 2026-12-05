@@ -18,13 +18,9 @@ impl App {
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.add_space(20.0);
-                    brand_mark(ui);
+                    brand_mark(ui, 32.0);
                     ui.add_space(10.0);
-                    ui.label(
-                        RichText::new("chathist")
-                            .font(theme::display(19.0))
-                            .color(theme::text()),
-                    );
+                    wordmark(ui, 20.0);
                     ui.add_space(10.0);
                     pill(
                         ui,
@@ -148,14 +144,32 @@ pub(crate) fn logo_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     Some(texture)
 }
 
-pub(crate) fn brand_mark(ui: &mut Ui) {
-    let size = egui::vec2(32.0, 32.0);
+pub(crate) fn brand_mark(ui: &mut Ui, side: f32) {
+    let size = egui::vec2(side, side);
     if let Some(texture) = logo_texture(ui.ctx()) {
         ui.add(egui::Image::new(&texture).fit_to_exact_size(size));
     } else {
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-        ui.painter().rect_filled(rect, 9.0, theme::accent());
+        ui.painter().rect_filled(rect, side * 0.22, theme::accent());
     }
+}
+
+/// Letreiro "Chathist" como no banner: "Chat" na cor do texto e "hist" na cor
+/// de destaque.
+pub(crate) fn wordmark(ui: &mut Ui, size: f32) -> Response {
+    let mut job = egui::text::LayoutJob::default();
+    for (part, color) in [("Chat", theme::text()), ("hist", theme::accent())] {
+        job.append(
+            part,
+            0.0,
+            egui::TextFormat {
+                font_id: theme::display(size),
+                color,
+                ..Default::default()
+            },
+        );
+    }
+    ui.label(job)
 }
 
 /// Controle segmentado Sistema / Claro / Escuro, só com ícones e um destaque

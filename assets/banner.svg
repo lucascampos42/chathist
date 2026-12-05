@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1600 560" width="1600" height="560">
+  <defs>
+    <linearGradient id="page" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#12101f"/>
+      <stop offset="1" stop-color="#07070c"/>
+    </linearGradient>
+    <linearGradient id="word" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#a78bfa"/>
+      <stop offset="1" stop-color="#4f8cff"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#7c6cf6" stop-opacity="0.32"/>
+      <stop offset="1" stop-color="#7c6cf6" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="560" rx="36" fill="url(#page)"/>
+  <circle cx="330" cy="280" r="300" fill="url(#halo)"/>
+  <svg x="150" y="100" width="360" height="360" viewBox="0 0 1024 1024">
+    <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1d1a33"/>
+      <stop offset="1" stop-color="#0b0a13"/>
+    </linearGradient>
+    <linearGradient id="brand" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#a78bfa"/>
+      <stop offset="0.55" stop-color="#7c6cf6"/>
+      <stop offset="1" stop-color="#4f8cff"/>
+    </linearGradient>
+    <linearGradient id="back" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3b3566"/>
+      <stop offset="1" stop-color="#2a2750"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.55" r="0.5">
+      <stop offset="0" stop-color="#7c6cf6" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#7c6cf6" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- fundo -->
+  <rect x="0" y="0" width="1024" height="1024" rx="224" fill="url(#bg)"/>
+  <rect x="6" y="6" width="1012" height="1012" rx="219" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="12"/>
+  <circle cx="540" cy="560" r="420" fill="url(#glow)"/>
+
+  <!-- balão de trás: as conversas antigas -->
+  <path d="M250 214 h360 a90 90 0 0 1 90 90 v150 a90 90 0 0 1 -90 90 h-210 l-110 86 v-86 h-40 a90 90 0 0 1 -90 -90 v-150 a90 90 0 0 1 90 -90 z"
+        fill="url(#back)"/>
+  <rect x="270" y="312" width="250" height="40" rx="20" fill="#ffffff" fill-opacity="0.28"/>
+  <rect x="270" y="392" width="170" height="40" rx="20" fill="#ffffff" fill-opacity="0.18"/>
+
+  <!-- balão da frente -->
+  <path d="M420 400 h380 a96 96 0 0 1 96 96 v200 a96 96 0 0 1 -96 96 h-50 v96 l-122 -96 h-208 a96 96 0 0 1 -96 -96 v-200 a96 96 0 0 1 96 -96 z"
+        fill="url(#brand)"/>
+
+  <!-- relógio com seta de retorno: histórico -->
+  <g fill="none" stroke="#ffffff" stroke-width="46" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M551 546 A118 118 0 1 1 540 606"/>
+    <path d="M551 484 V546 H613"/>
+    <path d="M658 534 V596 l46 32"/>
+  </g>
+
+  </svg>
+  <text x="580" y="300" font-family="Inter, 'Open Sans', 'Noto Sans', 'Segoe UI', Helvetica, Arial, sans-serif"
+        font-size="150" font-weight="800" letter-spacing="-4">
+    <tspan fill="#f2f1f8">Chat</tspan><tspan fill="url(#word)">hist</tspan>
+  </text>
+  <text x="586" y="372" font-family="Inter, 'Open Sans', 'Noto Sans', 'Segoe UI', Helvetica, Arial, sans-serif"
+        font-size="40" fill="#a3a1b8">Seu histórico de conversas de IA, em um só lugar</text>
+</svg>

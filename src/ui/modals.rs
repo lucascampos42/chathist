@@ -6,6 +6,7 @@ use egui::{Align, Button, Color32, Frame, Label, Layout, Margin, RichText, Strok
 use crate::app::*;
 use crate::sources::{self};
 use crate::theme;
+use crate::ui::header::{brand_mark, wordmark};
 use crate::ui::widgets::*;
 
 impl App {
@@ -421,11 +422,16 @@ impl App {
             .show(ctx, |ui| {
                 ui.set_width(520.0);
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("Como usar o chathist")
-                            .font(theme::display(22.0))
-                            .color(theme::text()),
-                    );
+                    brand_mark(ui, 36.0);
+                    ui.add_space(6.0);
+                    ui.vertical(|ui| {
+                        wordmark(ui, 22.0);
+                        ui.label(
+                            RichText::new("Como usar")
+                                .font(theme::ui(12.5))
+                                .color(theme::faint()),
+                        );
+                    });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui
                             .add(

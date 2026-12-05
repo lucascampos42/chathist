@@ -1,26 +1,16 @@
 #!/usr/bin/env bash
-# Regenera assets/icon.png, icon.ico, icon.icns e os PNGs do hicolor a partir de
-# assets/logo.png. Requer ImageMagick (magick) e python3.
+# Regenera assets/icon.png, icon.ico, icon.icns, os PNGs do hicolor e o banner
+# do README a partir dos SVGs em assets/. Requer ImageMagick (magick) com
+# suporte a SVG (librsvg) e python3.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-
-# O logo tem o emblema em cima e o letreiro embaixo: recorta só o emblema.
-magick assets/logo.png -crop 1000x650+268+0 +repage "$tmp/emblem.png"
-
-magick -size 1024x1024 gradient:'#171527-#08070d' "$tmp/gradient.png"
-magick -size 1024x1024 xc:none -fill white \
-    -draw "roundrectangle 0,0,1023,1023,210,210" "$tmp/mask.png"
-magick "$tmp/gradient.png" "$tmp/mask.png" \
-    -alpha off -compose CopyOpacity -composite "$tmp/background.png"
-magick "$tmp/background.png" \( "$tmp/emblem.png" -resize 900x \) \
-    -gravity center -composite -depth 8 -strip assets/icon.png
+magick -background none assets/icon.svg -resize 1024x1024 -depth 8 -strip assets/icon.png
+magick -background none -density 96 assets/banner.svg -strip assets/banner.png
 
 for size in 16 32 48 64 128 256 512 1024; do
     mkdir -p "assets/icons/hicolor/${size}x${size}/apps"
-    magick assets/icon.png -resize "${size}x${size}" -strip \
+    magick -background none assets/icon.svg -resize "${size}x${size}" -strip \
         "assets/icons/hicolor/${size}x${size}/apps/chathist.png"
 done
 

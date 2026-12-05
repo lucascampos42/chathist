@@ -304,29 +304,42 @@ pub(crate) fn reopen_row(ui: &mut Ui, session: &Session, status: &mut String) {
 }
 
 pub(crate) fn empty_detail(ui: &mut Ui) {
-    let rect = ui.max_rect();
-    let center = rect.center();
+    let center = ui.max_rect().center();
     if let Some(texture) = logo_texture(ui.ctx()) {
-        let logo = egui::Rect::from_center_size(
-            egui::pos2(center.x, center.y - 96.0),
-            egui::vec2(88.0, 88.0),
-        );
-        egui::Image::new(&texture)
-            .tint(egui::Color32::from_white_alpha(235))
-            .paint_at(ui, logo);
+        let logo =
+            egui::Rect::from_center_size(center - egui::vec2(0.0, 92.0), egui::vec2(96.0, 96.0));
+        egui::Image::new(&texture).paint_at(ui, logo);
     }
+
+    // Letreiro "Chathist" centralizado, como no banner.
+    let mut job = egui::text::LayoutJob::default();
+    for (part, color) in [("Chat", theme::text()), ("hist", theme::accent())] {
+        job.append(
+            part,
+            0.0,
+            egui::TextFormat {
+                font_id: theme::display(30.0),
+                color,
+                ..Default::default()
+            },
+        );
+    }
+    let galley = ui.painter().layout_job(job);
+    let pos = center + egui::vec2(-galley.size().x / 2.0, -22.0);
+    ui.painter().galley(pos, galley, theme::text());
+
     ui.painter().text(
-        egui::pos2(center.x, center.y - 18.0),
+        center + egui::vec2(0.0, 40.0),
         egui::Align2::CENTER_CENTER,
-        "Escolha uma conversa",
-        theme::display(24.0),
+        "Escolha uma conversa na lista",
+        theme::ui(15.0),
         theme::dim(),
     );
     ui.painter().text(
-        egui::pos2(center.x, center.y + 16.0),
+        center + egui::vec2(0.0, 66.0),
         egui::Align2::CENTER_CENTER,
         "OpenCode, Claude Code, Codex, Goose e Antigravity, num só lugar.",
-        theme::ui(13.5),
+        theme::ui(13.0),
         theme::faint(),
     );
 }
