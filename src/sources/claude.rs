@@ -4,12 +4,13 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde_json::Value;
 
+use super::util::truncate;
 use super::{export_snapshot, safe_name};
 use crate::model::{Message, Role, Session, Source, push_text, transcript};
 
 fn root() -> Result<PathBuf> {
-    let base = directories::BaseDirs::new().context("diretório home não encontrado")?;
-    Ok(base.home_dir().join(".claude").join("projects"))
+    let home = super::util::home()?;
+    Ok(home.join(".claude").join("projects"))
 }
 
 pub fn list() -> Result<Vec<Session>> {
@@ -46,7 +47,7 @@ pub fn list() -> Result<Vec<Session>> {
                 .map(|d| d.as_millis() as i64)
                 .unwrap_or(0);
 
-            let (preview, cwd) = scan_head(&path);
+            let (preview, cwd, model) = scan_head(&path);
             out.push(Session {
                 source: Source::Claude,
                 title: if preview.is_empty() {
@@ -58,6 +59,7 @@ pub fn list() -> Result<Vec<Session>> {
                 project: cwd.unwrap_or_else(|| project_name.clone()),
                 updated,
                 preview,
+                model,
             });
         }
     }
@@ -120,7 +122,7 @@ pub fn trash(session: &Session) -> Result<PathBuf> {
     let restore = serde_json::json!({
         "file": { "original": source.to_string_lossy(), "kept": kept },
     });
-    let snapshot = export_snapshot(session, &transcript(&messages), restore)?;
+    let snapshot = export_snapshot(session, &transcript(&messages), &restore)?;
 
     let dir = super::trash_root()?.join(Source::Claude.key());
     std::fs::create_dir_all(&dir)?;
@@ -161,12 +163,13 @@ fn project_name(dir: &Path) -> String {
 /// Lê o início do arquivo e devolve (primeiro texto do usuário, cwd real).
 /// O nome da pasta é uma codificação com perdas do caminho (`/`, `\\`, `.`,
 /// `:` viram `-`), então o `cwd` gravado nas linhas é preferido.
-fn scan_head(path: &Path) -> (String, Option<String>) {
+fn scan_head(path: &Path) -> (String, Option<String>, String) {
     let Ok(file) = std::fs::File::open(path) else {
-        return (String::new(), None);
+        return (String::new(), None, String::new());
     };
     let mut preview = None;
     let mut cwd = None;
+    let mut model = String::new();
     for line in BufReader::new(file).lines().take(400) {
         let Ok(line) = line else { continue };
         let Ok(value) = serde_json::from_str::<Value>(&line) else {
@@ -182,11 +185,20 @@ fn scan_head(path: &Path) -> (String, Option<String>) {
         if preview.is_none() {
             preview = user_text(&value);
         }
-        if preview.is_some() && cwd.is_some() {
+        if model.is_empty()
+            && let Some(found) = value
+                .get("message")
+                .and_then(|m| m.get("model"))
+                .and_then(Value::as_str)
+                .filter(|m| !m.starts_with('<'))
+        {
+            model = found.to_string();
+        }
+        if preview.is_some() && cwd.is_some() && !model.is_empty() {
             break;
         }
     }
-    (preview.unwrap_or_default(), cwd)
+    (preview.unwrap_or_default(), cwd, model)
 }
 
 fn user_text(value: &Value) -> Option<String> {
@@ -211,16 +223,5 @@ fn user_text(value: &Value) -> Option<String> {
             return None;
         }
         Some(truncate(text, 120))
-    }
-}
-
-fn truncate(text: &str, max: usize) -> String {
-    let clean = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if clean.chars().count() <= max {
-        clean
-    } else {
-        let mut out: String = clean.chars().take(max).collect();
-        out.push('…');
-        out
     }
 }

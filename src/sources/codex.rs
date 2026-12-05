@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde_json::Value;
 
+use super::util::truncate;
 use super::{export_snapshot, safe_name};
 use crate::model::{Message, Role, Session, Source, push_text, transcript};
 
@@ -13,8 +14,8 @@ fn root() -> Result<PathBuf> {
     {
         return Ok(PathBuf::from(custom).join("sessions"));
     }
-    let base = directories::BaseDirs::new().context("diretório home não encontrado")?;
-    Ok(base.home_dir().join(".codex").join("sessions"))
+    let home = super::util::home()?;
+    Ok(home.join(".codex").join("sessions"))
 }
 
 fn collect_files(dir: &Path, out: &mut Vec<PathBuf>, depth: u8) -> Result<()> {
@@ -65,7 +66,7 @@ pub fn trash(session: &Session) -> Result<PathBuf> {
     let restore = serde_json::json!({
         "file": { "original": source.to_string_lossy(), "kept": kept },
     });
-    let snapshot = export_snapshot(session, &transcript(&messages), restore)?;
+    let snapshot = export_snapshot(session, &transcript(&messages), &restore)?;
 
     let dir = super::trash_root()?.join(Source::Codex.key());
     std::fs::create_dir_all(&dir)?;
@@ -114,6 +115,13 @@ fn read_session(path: &Path) -> Option<Session> {
         .map_while(|line| line.ok())
         .collect();
 
+    let model = lines
+        .iter()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|v| v.get("type").and_then(Value::as_str) == Some("turn_context"))
+        .and_then(|v| v.get("payload")?.get("model")?.as_str().map(str::to_string))
+        .unwrap_or_default();
+
     for line in &lines {
         let Ok(value) = serde_json::from_str::<Value>(line) else {
             continue;
@@ -152,6 +160,7 @@ fn read_session(path: &Path) -> Option<Session> {
         project,
         updated: modified,
         preview,
+        model,
     })
 }
 
@@ -215,17 +224,6 @@ fn messages_from_lines(lines: impl Iterator<Item = String>) -> Vec<Message> {
     }
 
     if events.is_empty() { responses } else { events }
-}
-
-fn truncate(text: &str, max: usize) -> String {
-    let clean = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if clean.chars().count() <= max {
-        clean
-    } else {
-        let mut out: String = clean.chars().take(max).collect();
-        out.push('…');
-        out
-    }
 }
 
 #[cfg(test)]

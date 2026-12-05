@@ -1,8 +1,9 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OpenFlags};
 
+use super::util::truncate;
 use super::{export_snapshot, safe_name};
 use crate::model::{Message, Role, Session, Source, transcript};
 
@@ -36,7 +37,7 @@ fn store_for(source: Source) -> Result<PathBuf> {
         .context("diretório do Antigravity não encontrado")
 }
 
-fn open_index(store: &PathBuf) -> Result<Connection> {
+fn open_index(store: &Path) -> Result<Connection> {
     let path = store.join("conversation_summaries.db");
     Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .with_context(|| format!("abrir {}", path.display()))
@@ -56,7 +57,7 @@ pub fn list() -> Result<Vec<Session>> {
     Ok(out)
 }
 
-fn list_store(source: Source, store: &PathBuf) -> Result<Vec<Session>> {
+fn list_store(source: Source, store: &Path) -> Result<Vec<Session>> {
     let conn = open_index(store)?;
     let mut stmt = conn.prepare(
         "SELECT conversation_id,
@@ -93,6 +94,7 @@ fn list_store(source: Source, store: &PathBuf) -> Result<Vec<Session>> {
             project: project_from_uris(&workspace),
             updated: parse_timestamp(&updated),
             preview,
+            model: String::new(),
         })
     })?;
 
@@ -119,7 +121,7 @@ pub fn detail(session: &Session) -> Result<Vec<Message>> {
     Ok(out)
 }
 
-fn fts_messages(store: &PathBuf, id: &str) -> Result<Vec<Message>> {
+fn fts_messages(store: &Path, id: &str) -> Result<Vec<Message>> {
     let conn = open_index(store)?;
     let mut stmt = conn.prepare(
         "SELECT COALESCE(user_body, ''), COALESCE(agent_body, '')
@@ -149,7 +151,7 @@ fn push_body(out: &mut Vec<Message>, role: Role, text: &str) {
 
 /// The app stores each step as a protobuf blob, so we scrape printable UTF-8
 /// runs in order. Enough to read the conversation; not a full protobuf decode.
-fn raw_messages(store: &PathBuf, id: &str) -> Result<Vec<Message>> {
+fn raw_messages(store: &Path, id: &str) -> Result<Vec<Message>> {
     let path = store.join("conversations").join(format!("{id}.db"));
     if !path.exists() {
         return Ok(Vec::new());
@@ -238,7 +240,7 @@ pub fn trash(session: &Session) -> Result<PathBuf> {
             "kept": format!("{}.db", safe_name(&session.id)),
         });
     }
-    let snapshot = export_snapshot(session, &transcript(&messages), restore)?;
+    let snapshot = export_snapshot(session, &transcript(&messages), &restore)?;
 
     // Keep the raw conversation database next to the JSON snapshot.
     let raw = store
@@ -346,16 +348,6 @@ mod uri_tests {
         assert_eq!(file_uri_to_path("file:///home/a%20b/"), "/home/a b");
         assert_eq!(file_uri_to_path("file:///c%3A/Users/x"), "c:/Users/x");
         assert_eq!(file_uri_to_path("file:///"), "/");
-    }
-}
-
-fn truncate(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        text.to_string()
-    } else {
-        let mut out: String = text.chars().take(max).collect();
-        out.push('…');
-        out
     }
 }
 

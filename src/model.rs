@@ -197,6 +197,8 @@ pub struct Session {
     pub updated: i64,
     /// Short text shown when the full transcript is no longer available.
     pub preview: String,
+    /// Modelo usado, quando o app registra (vazio se desconhecido).
+    pub model: String,
 }
 
 const MONTHS: [&str; 12] = [
@@ -386,6 +388,7 @@ mod tests {
             project: project.to_string(),
             updated: 0,
             preview: String::new(),
+            model: String::new(),
         }
     }
 

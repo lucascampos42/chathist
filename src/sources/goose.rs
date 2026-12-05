@@ -5,6 +5,7 @@ use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 
 use super::export_snapshot;
+use super::util::truncate;
 use crate::model::{Message, Role, Session, Source, push_text, transcript};
 
 fn db_path() -> Result<PathBuf> {
@@ -39,7 +40,8 @@ pub fn list() -> Result<Vec<Session>> {
                              AND m.role = 'user'
                              AND json_extract(block.value, '$.type') = 'text'
                            ORDER BY m.id, block.key
-                           LIMIT 1), '')
+                           LIMIT 1), ''),
+                COALESCE(json_extract(s.model_config_json, '$.model_name'), '')
            FROM sessions s
           ORDER BY s.updated_at DESC",
     )?;
@@ -50,6 +52,7 @@ pub fn list() -> Result<Vec<Session>> {
         let project: String = row.get(2)?;
         let updated: i64 = row.get(3)?;
         let preview: String = row.get(4)?;
+        let model: String = row.get(5).unwrap_or_default();
 
         let name = name.trim();
         let preview = preview.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -68,6 +71,7 @@ pub fn list() -> Result<Vec<Session>> {
             project,
             updated,
             preview: truncate(&preview, 120),
+            model,
         })
     })?;
 
@@ -112,7 +116,7 @@ pub fn trash(session: &Session) -> Result<PathBuf> {
         tables.push(serde_json::json!({ "table": table, "rows": rows }));
     }
     let restore = serde_json::json!({ "db": path.to_string_lossy(), "rows": tables });
-    let snapshot = export_snapshot(session, &transcript(&messages), restore)?;
+    let snapshot = export_snapshot(session, &transcript(&messages), &restore)?;
 
     let tx = conn.unchecked_transaction()?;
     tx.execute("DELETE FROM messages WHERE session_id = ?1", [&session.id])?;
@@ -147,16 +151,6 @@ fn collect_blocks(out: &mut Vec<Message>, role: Role, content: &str) {
             ),
             _ => {}
         }
-    }
-}
-
-fn truncate(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        text.to_string()
-    } else {
-        let mut out: String = text.chars().take(max).collect();
-        out.push('…');
-        out
     }
 }
 

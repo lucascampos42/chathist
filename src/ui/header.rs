@@ -1,0 +1,289 @@
+//! Cabeçalho: marca, seletor de tema, atualizar e ajuda.
+
+use eframe::egui;
+use egui::{
+    Align, Color32, Frame, Label, Layout, Margin, Response, RichText, Sense, Stroke, StrokeKind, Ui,
+};
+
+use crate::app::*;
+use crate::theme;
+use crate::ui::widgets::*;
+
+impl App {
+    pub(crate) fn header_panel(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        egui::Panel::top("header")
+            .exact_size(60.0)
+            .frame(Frame::new().fill(theme::panel()).inner_margin(Margin::ZERO))
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.add_space(20.0);
+                    brand_mark(ui);
+                    ui.add_space(10.0);
+                    ui.label(
+                        RichText::new("chathist")
+                            .font(theme::display(19.0))
+                            .color(theme::text()),
+                    );
+                    ui.add_space(10.0);
+                    pill(
+                        ui,
+                        "arquivo local de conversas",
+                        theme::dim(),
+                        theme::raised(),
+                    );
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add_space(20.0);
+                        if help_button(ui).clicked() {
+                            self.help = true;
+                        }
+                        ui.add_space(8.0);
+                        if round_button(ui, "⟳", theme::ui(16.0))
+                            .on_hover_text(
+                                "Atualizar a lista (F5)\nTambém atualiza sozinho ao voltar para a janela",
+                            )
+                            .clicked()
+                        {
+                            self.reload();
+                        }
+                        ui.add_space(8.0);
+                        pill(
+                            ui,
+                            &format!("{} conversas", self.sessions.len()),
+                            theme::accent(),
+                            theme::accent_soft(),
+                        );
+                        ui.add_space(8.0);
+                        if theme_switch(ui, &mut self.theme) {
+                            ctx.set_theme(self.theme);
+                            theme::apply_palette(&ctx, theme::resolve(&ctx, self.theme));
+                        }
+                    });
+                });
+
+                let rect = ui.max_rect();
+                ui.painter().hline(
+                    rect.x_range(),
+                    rect.bottom(),
+                    Stroke::new(1.0, theme::hairline()),
+                );
+            });
+    }
+
+    pub(crate) fn status_panel(&mut self, ui: &mut Ui) {
+        egui::Panel::bottom("status")
+            .exact_size(32.0)
+            .frame(Frame::new().fill(theme::panel()).inner_margin(Margin::ZERO))
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.add_space(22.0);
+                    let summary = if self.trash {
+                        format!("{} na lixeira", self.trash_entries.len())
+                    } else {
+                        format!(
+                            "{} de {} conversas",
+                            self.filtered().len(),
+                            self.sessions.len()
+                        )
+                    };
+                    ui.label(
+                        RichText::new(summary)
+                            .font(theme::mono(11.5))
+                            .color(theme::faint()),
+                    );
+                    if !self.status.is_empty() {
+                        ui.add_space(12.0);
+                        ui.label(
+                            RichText::new(&self.status)
+                                .font(theme::ui(12.0))
+                                .color(theme::dim()),
+                        );
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add_space(22.0);
+                        if !self.warnings.is_empty() {
+                            ui.add(
+                                Label::new(
+                                    RichText::new(format!(
+                                        "{} fonte(s) com aviso",
+                                        self.warnings.len()
+                                    ))
+                                    .font(theme::ui(12.0))
+                                    .color(theme::accent()),
+                                )
+                                .sense(Sense::hover()),
+                            )
+                            .on_hover_text(self.warnings.join("\n"));
+                        }
+                    });
+                });
+                let rect = ui.max_rect();
+                ui.painter().hline(
+                    rect.x_range(),
+                    rect.top(),
+                    Stroke::new(1.0, theme::hairline()),
+                );
+            });
+    }
+}
+
+/// Logo do app (o mesmo ícone da janela e do instalador) em 128 px, carregada
+/// uma vez como textura e guardada na memória do egui.
+pub(crate) fn logo_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let id = egui::Id::unique("brand-logo");
+    if let Some(texture) = ctx.data_mut(|data| data.get_temp::<egui::TextureHandle>(id)) {
+        return Some(texture);
+    }
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!(
+        "../../assets/icons/hicolor/128x128/apps/chathist.png"
+    ))
+    .ok()?;
+    let image = egui::ColorImage::from_rgba_unmultiplied(
+        [icon.width as usize, icon.height as usize],
+        &icon.rgba,
+    );
+    let texture = ctx.load_texture("brand-logo", image, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
+    Some(texture)
+}
+
+pub(crate) fn brand_mark(ui: &mut Ui) {
+    let size = egui::vec2(32.0, 32.0);
+    if let Some(texture) = logo_texture(ui.ctx()) {
+        ui.add(egui::Image::new(&texture).fit_to_exact_size(size));
+    } else {
+        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+        ui.painter().rect_filled(rect, 9.0, theme::accent());
+    }
+}
+
+/// Controle segmentado Sistema / Claro / Escuro, só com ícones e um destaque
+/// que desliza até a opção ativa.
+pub(crate) fn theme_switch(ui: &mut Ui, preference: &mut egui::ThemePreference) -> bool {
+    use egui::ThemePreference as T;
+    pub(crate) const OPTIONS: [(T, &str); 3] = [
+        (T::System, "Seguir o sistema"),
+        (T::Light, "Tema claro"),
+        (T::Dark, "Tema escuro"),
+    ];
+    let seg = egui::vec2(32.0, 26.0);
+    let pad = 3.0;
+    let size = egui::vec2(seg.x * 3.0 + pad * 2.0, seg.y + pad * 2.0);
+    let (outer, _) = ui.allocate_exact_size(size, Sense::hover());
+
+    let painter = ui.painter();
+    painter.rect(
+        outer,
+        10.0,
+        theme::raised(),
+        Stroke::new(1.0, theme::hairline()),
+        StrokeKind::Inside,
+    );
+
+    let index = OPTIONS
+        .iter()
+        .position(|(v, _)| v == preference)
+        .unwrap_or(0) as f32;
+    let x = ui
+        .ctx()
+        .animate_value_with_time(egui::Id::unique("theme-switch"), index, 0.15);
+    let slot =
+        |i: f32| egui::Rect::from_min_size(outer.min + egui::vec2(pad + seg.x * i, pad), seg);
+    ui.painter().rect_filled(slot(x), 7.0, theme::accent_soft());
+
+    let mut changed = false;
+    for (i, (value, hint)) in OPTIONS.into_iter().enumerate() {
+        let rect = slot(i as f32);
+        let response = ui
+            .interact(rect, ui.scope_id().with(("theme", i)), Sense::click())
+            .on_hover_text(hint);
+        let active = *preference == value;
+        let color = if active {
+            theme::accent()
+        } else if response.hovered() {
+            theme::text()
+        } else {
+            theme::faint()
+        };
+        // Fundo real atrás do ícone, para o recorte da lua não aparecer.
+        let behind = if active {
+            theme::raised().blend(theme::accent_soft())
+        } else if response.hovered() {
+            ui.painter()
+                .rect_filled(rect.shrink(1.0), 7.0, theme::hover());
+            theme::hover()
+        } else {
+            theme::raised()
+        };
+        theme_icon(ui.painter(), rect.center(), value, color, behind);
+        if response.clicked() && !active {
+            *preference = value;
+            changed = true;
+        }
+    }
+    changed
+}
+
+pub(crate) fn theme_icon(
+    painter: &egui::Painter,
+    c: egui::Pos2,
+    kind: egui::ThemePreference,
+    color: Color32,
+    behind: Color32,
+) {
+    use egui::{pos2, vec2};
+    let stroke = Stroke::new(1.5, color);
+    match kind {
+        egui::ThemePreference::System => {
+            let screen = egui::Rect::from_center_size(c - vec2(0.0, 1.5), vec2(14.0, 9.5));
+            painter.rect_stroke(screen, 2.0, stroke, StrokeKind::Middle);
+            painter.line_segment(
+                [pos2(c.x - 3.5, c.y + 6.0), pos2(c.x + 3.5, c.y + 6.0)],
+                stroke,
+            );
+            painter.line_segment([pos2(c.x, c.y + 3.5), pos2(c.x, c.y + 6.0)], stroke);
+        }
+        egui::ThemePreference::Light => {
+            painter.circle_stroke(c, 3.3, stroke);
+            for k in 0..8 {
+                let a = k as f32 * std::f32::consts::FRAC_PI_4;
+                let d = vec2(a.cos(), a.sin());
+                painter.line_segment([c + d * 5.6, c + d * 7.4], stroke);
+            }
+        }
+        egui::ThemePreference::Dark => {
+            // Lua crescente: disco cheio menos um disco deslocado na cor de fundo.
+            painter.circle_filled(c, 6.0, color);
+            painter.circle_filled(c + vec2(3.2, -2.6), 5.0, behind);
+        }
+    }
+}
+
+pub(crate) fn help_button(ui: &mut Ui) -> Response {
+    round_button(ui, "?", theme::display(15.0)).on_hover_text("Ajuda e atalhos (F1)")
+}
+
+/// Botão redondo de 32 px com um único glifo, usado no cabeçalho.
+pub(crate) fn round_button(ui: &mut Ui, glyph: &str, font: egui::FontId) -> Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), Sense::click());
+    let hovered = response.hovered();
+    ui.painter().circle(
+        rect.center(),
+        14.0,
+        if hovered {
+            theme::hover()
+        } else {
+            theme::raised()
+        },
+        Stroke::new(1.0, theme::hairline()),
+    );
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        glyph,
+        font,
+        if hovered { theme::text() } else { theme::dim() },
+    );
+    response
+}

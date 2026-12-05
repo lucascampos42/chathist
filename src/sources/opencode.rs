@@ -11,9 +11,8 @@ fn db_path() -> Result<PathBuf> {
     if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
         return Ok(PathBuf::from(xdg).join("opencode").join("opencode.db"));
     }
-    let base = directories::BaseDirs::new().context("diretório home não encontrado")?;
-    Ok(base
-        .home_dir()
+    let home = super::util::home()?;
+    Ok(home
         .join(".local")
         .join("share")
         .join("opencode")
@@ -30,7 +29,12 @@ pub fn list() -> Result<Vec<Session>> {
     let conn = open_read_only()?;
     let mut stmt = conn.prepare(
         "SELECT id, COALESCE(title, ''), COALESCE(directory, ''),
-                COALESCE(time_updated, time_created, 0)
+                COALESCE(time_updated, time_created, 0),
+                COALESCE((SELECT json_extract(m.data, '$.model.id')
+                            FROM session_message m
+                           WHERE m.session_id = session_v2.id AND m.type = 'assistant'
+                           ORDER BY m.seq DESC
+                           LIMIT 1), '')
            FROM session_v2
           ORDER BY time_updated DESC",
     )?;
@@ -43,6 +47,7 @@ pub fn list() -> Result<Vec<Session>> {
             project: row.get(2)?,
             updated: row.get(3)?,
             preview: String::new(),
+            model: row.get(4)?,
         })
     })?;
 
@@ -109,7 +114,7 @@ pub fn trash(session: &Session) -> Result<PathBuf> {
         tables.push(serde_json::json!({ "table": table, "rows": rows }));
     }
     let restore = serde_json::json!({ "db": path.to_string_lossy(), "rows": tables });
-    let snapshot = export_snapshot(session, &transcript(&messages), restore)?;
+    let snapshot = export_snapshot(session, &transcript(&messages), &restore)?;
 
     let tx = conn.unchecked_transaction()?;
     tx.execute(

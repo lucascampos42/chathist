@@ -1,0 +1,568 @@
+//! Estado do app e a lógica que não desenha nada.
+
+use std::collections::{BTreeSet, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use eframe::egui;
+use egui::Ui;
+
+use crate::filters::*;
+use crate::model::{self, Message, Role, Session, Source};
+use crate::search::*;
+use crate::sources::{self, TrashEntry};
+use crate::{settings, theme};
+
+pub(crate) struct Detail {
+    pub(crate) key: String,
+    pub(crate) messages: Vec<Message>,
+}
+
+#[derive(Clone)]
+pub(crate) enum Confirm {
+    One(String),
+    Many(Vec<String>),
+}
+
+pub(crate) enum RowAction {
+    None,
+    Open,
+    Trash,
+}
+
+pub(crate) struct App {
+    pub(crate) sessions: Vec<Session>,
+    pub(crate) warnings: Vec<String>,
+    pub(crate) filter: String,
+    pub(crate) project_filter: Option<String>,
+    pub(crate) period: Period,
+    pub(crate) enabled: Vec<Source>,
+    pub(crate) selected: Option<String>,
+    pub(crate) detail: Option<Detail>,
+    pub(crate) hovered: Option<String>,
+    pub(crate) selecting: bool,
+    pub(crate) checked: BTreeSet<String>,
+    pub(crate) status: String,
+    pub(crate) confirm: Option<Confirm>,
+    pub(crate) trash: bool,
+    pub(crate) trash_entries: Vec<TrashEntry>,
+    pub(crate) trash_selected: Option<std::path::PathBuf>,
+    pub(crate) purge: Option<std::path::PathBuf>,
+    pub(crate) empty_trash: bool,
+    pub(crate) help: bool,
+    pub(crate) focused: bool,
+    pub(crate) scroll_match: bool,
+    pub(crate) scroll_list: bool,
+    pub(crate) theme: egui::ThemePreference,
+    pub(crate) ctx: egui::Context,
+    /// Texto das conversas em minúsculas, para buscar no conteúdo.
+    pub(crate) index: Arc<Mutex<HashMap<String, String>>>,
+    /// Mensagens por conversa (sem chamadas de ferramenta), lidas com o índice.
+    pub(crate) counts: Arc<Mutex<HashMap<String, usize>>>,
+    pub(crate) sort: SortBy,
+    /// Reloads incrementam isto; um índice antigo não sobrescreve o novo.
+    pub(crate) index_epoch: Arc<AtomicU64>,
+    /// Impressão digital da lista já indexada, para não reler tudo ao atualizar.
+    pub(crate) indexed: Option<u64>,
+    pub(crate) saved: settings::Settings,
+    pub(crate) last_save: Instant,
+}
+
+impl App {
+    pub(crate) fn new(cc: &eframe::CreationContext<'_>, settings: settings::Settings) -> Self {
+        let enabled = match &settings.sources {
+            None => Source::ALL.to_vec(),
+            Some(keys) => Source::ALL
+                .iter()
+                .copied()
+                .filter(|source| keys.iter().any(|key| key == source.key()))
+                .collect(),
+        };
+        let mut app = Self {
+            sessions: Vec::new(),
+            warnings: Vec::new(),
+            filter: String::new(),
+            project_filter: settings.project.clone(),
+            period: Period::from_key(&settings.period),
+            enabled,
+            selected: None,
+            detail: None,
+            hovered: None,
+            selecting: false,
+            checked: BTreeSet::new(),
+            status: String::new(),
+            confirm: None,
+            trash: false,
+            trash_entries: Vec::new(),
+            trash_selected: None,
+            purge: None,
+            empty_trash: false,
+            help: false,
+            focused: true,
+            scroll_match: false,
+            scroll_list: false,
+            theme: theme_preference(&settings.theme),
+            ctx: cc.egui_ctx.clone(),
+            index: Arc::new(Mutex::new(HashMap::new())),
+            counts: Arc::new(Mutex::new(HashMap::new())),
+            sort: SortBy::Recent,
+            index_epoch: Arc::new(AtomicU64::new(0)),
+            indexed: None,
+            saved: settings,
+            last_save: Instant::now(),
+        };
+        app.reload();
+        app
+    }
+
+    pub(crate) fn reload(&mut self) {
+        let listing = sources::list_all();
+        self.sessions = listing.sessions;
+        self.warnings = listing.warnings;
+
+        if let Some(key) = &self.selected
+            && !self.sessions.iter().any(|s| &s.key() == key)
+        {
+            self.selected = None;
+            self.detail = None;
+        }
+
+        if let Some(project) = &self.project_filter
+            && !self.sessions.iter().any(|s| &s.project == project)
+        {
+            self.project_filter = None;
+        }
+
+        let sessions = &self.sessions;
+        self.checked
+            .retain(|key| sessions.iter().any(|s| &s.key() == key));
+
+        self.start_index();
+    }
+
+    /// Lê a transcrição de todas as conversas fora da thread da UI; a busca
+    /// passa a achar pelo texto assim que o índice fica pronto.
+    pub(crate) fn start_index(&mut self) {
+        // Atualizar sem nada novo (voltar o foco para a janela, por exemplo)
+        // não deve reler todas as transcrições.
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for session in &self.sessions {
+            std::hash::Hash::hash(&session.key(), &mut hasher);
+            std::hash::Hash::hash(&session.updated, &mut hasher);
+        }
+        let fingerprint = std::hash::Hasher::finish(&hasher);
+        if self.indexed == Some(fingerprint) {
+            return;
+        }
+        self.indexed = Some(fingerprint);
+
+        let epoch = self.index_epoch.fetch_add(1, Ordering::Relaxed) + 1;
+        let index = self.index.clone();
+        let epochs = self.index_epoch.clone();
+        let counts = self.counts.clone();
+        let sessions = self.sessions.clone();
+        let ctx = self.ctx.clone();
+
+        std::thread::spawn(move || {
+            for session in sessions {
+                let messages = sources::detail(&session).unwrap_or_default();
+                let count = messages.iter().filter(|m| m.role != Role::Tool).count();
+                let mut text = model::transcript(&messages);
+                // shortcut: sessão gigante fica indexada só no começo; aumentar se doer.
+                if text.len() > 1 << 20 {
+                    text.truncate(text.floor_char_boundary(1 << 20));
+                }
+                text.push_str(&session.preview);
+                if epochs.load(Ordering::Relaxed) != epoch {
+                    return;
+                }
+                // Publica cada conversa assim que lê, para a busca funcionar
+                // mesmo quando uma fonte lenta ainda está sendo lida.
+                if let Ok(mut guard) = index.lock() {
+                    guard.insert(session.key(), text.to_lowercase());
+                }
+                if let Ok(mut guard) = counts.lock() {
+                    guard.insert(session.key(), count);
+                }
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    pub(crate) fn snapshot(&self) -> settings::Settings {
+        settings::Settings {
+            theme: match self.theme {
+                egui::ThemePreference::Light => "light",
+                egui::ThemePreference::Dark => "dark",
+                egui::ThemePreference::System => "system",
+            }
+            .to_string(),
+            sources: Some(
+                self.enabled
+                    .iter()
+                    .map(|source| source.key().to_string())
+                    .collect(),
+            ),
+            project: self.project_filter.clone(),
+            period: self.period.key().to_string(),
+            window: Some(self.ctx.input(|i| i.content_rect().size()).into()),
+        }
+    }
+
+    /// Grava as preferências um instante depois da última mudança, para não
+    /// escrever um arquivo a cada tecla.
+    pub(crate) fn persist_settings(&mut self) {
+        let due = self.last_save + Duration::from_millis(800);
+        if let Some(remaining) = due.checked_duration_since(Instant::now()) {
+            // Acorda a UI no vencimento; sem isso o app pode ficar parado e nunca salvar.
+            self.ctx.request_repaint_after(remaining);
+            return;
+        }
+        self.last_save = Instant::now();
+        let current = self.snapshot();
+        if current != self.saved && current.save().is_ok() {
+            self.saved = current;
+        }
+    }
+
+    pub(crate) fn restore_entry(&mut self, entry: &sources::TrashEntry) {
+        match sources::restore(entry) {
+            Ok(()) => {
+                self.status = format!(
+                    "“{}” restaurada no {}",
+                    entry.title_or_id(),
+                    entry.source.label()
+                );
+                self.trash_selected = None;
+                self.load_trash();
+                self.reload();
+            }
+            Err(err) => self.status = format!("Não foi possível restaurar: {err:#}"),
+        }
+    }
+
+    pub(crate) fn load_trash(&mut self) {
+        self.trash_entries = sources::trash_entries();
+        if let Some(path) = &self.trash_selected
+            && !self.trash_entries.iter().any(|entry| &entry.path == path)
+        {
+            self.trash_selected = None;
+        }
+    }
+
+    pub(crate) fn ensure_detail(&mut self) {
+        let Some(key) = self.selected.clone() else {
+            self.detail = None;
+            return;
+        };
+        if self.detail.as_ref().is_some_and(|d| d.key == key) {
+            return;
+        }
+        let Some(session) = self.sessions.iter().find(|s| s.key() == key).cloned() else {
+            return;
+        };
+        let messages = sources::detail(&session).unwrap_or_else(|err| {
+            vec![Message {
+                role: Role::System,
+                text: format!("Erro ao carregar: {err:#}"),
+            }]
+        });
+        self.detail = Some(Detail { key, messages });
+    }
+
+    pub(crate) fn select(&mut self, session: &Session) {
+        self.selected = Some(session.key());
+        self.detail = None;
+        self.status.clear();
+        self.scroll_match = !self.filter.trim().is_empty();
+    }
+
+    pub(crate) fn filtered(&self) -> Vec<usize> {
+        let needle = self.filter.trim().to_lowercase();
+        let now = chrono::Local::now();
+        let index = self.index.lock().ok();
+        let mut list = self
+            .sessions
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| self.enabled.contains(&s.source))
+            .filter(|(_, s)| {
+                self.project_filter
+                    .as_ref()
+                    .is_none_or(|project| &s.project == project)
+            })
+            .filter(|(_, s)| self.period.contains(s.updated, now))
+            .filter(|(_, s)| {
+                needle.is_empty()
+                    || matches_query(s, &needle, index.as_ref().and_then(|map| map.get(&s.key())))
+            })
+            .map(|(i, _)| i)
+            .collect::<Vec<_>>();
+        self.sort_indices(&mut list);
+        list
+    }
+
+    pub(crate) fn sort_indices(&self, list: &mut [usize]) {
+        let counts = self.counts.lock().ok();
+        let count = |i: usize| {
+            counts
+                .as_ref()
+                .and_then(|c| c.get(&self.sessions[i].key()).copied())
+                .unwrap_or(0)
+        };
+        match self.sort {
+            SortBy::Recent => {}
+            SortBy::Oldest => list.reverse(),
+            SortBy::Name => {
+                list.sort_by_cached_key(|&i| self.sessions[i].title_or_id().to_lowercase());
+            }
+            SortBy::Longest => list.sort_by_key(|&i| std::cmp::Reverse(count(i))),
+        }
+    }
+
+    pub(crate) fn message_count(&self, session: &Session) -> Option<usize> {
+        self.counts.lock().ok()?.get(&session.key()).copied()
+    }
+
+    /// ↑/↓ percorrem a lista e abrem a conversa; com a busca em foco, ↓ entra
+    /// na lista. No modo de seleção, Enter marca ou desmarca a conversa atual.
+    pub(crate) fn keyboard_nav(&mut self, ctx: &egui::Context) {
+        if self.trash
+            || self.help
+            || self.confirm.is_some()
+            || self.purge.is_some()
+            || self.empty_trash
+        {
+            return;
+        }
+        let search_focused = ctx.memory(|m| m.has_focus(egui::Id::unique("search")));
+        if ctx.text_edit_focused() && !search_focused {
+            return;
+        }
+        let (up, down, enter) = ctx.input(|i| {
+            (
+                i.key_pressed(egui::Key::ArrowUp),
+                i.key_pressed(egui::Key::ArrowDown),
+                i.key_pressed(egui::Key::Enter),
+            )
+        });
+        if search_focused && !down {
+            return;
+        }
+
+        if enter && self.selecting && !search_focused {
+            if let Some(key) = self.selected.clone() {
+                self.toggle_checked(key);
+            }
+            return;
+        }
+        if !up && !down {
+            return;
+        }
+
+        let list = self.filtered();
+        if list.is_empty() {
+            return;
+        }
+        let current = self
+            .selected
+            .as_ref()
+            .and_then(|key| list.iter().position(|&i| &self.sessions[i].key() == key));
+        let next = match (current, down) {
+            (None, _) => 0,
+            (Some(i), true) => (i + 1).min(list.len() - 1),
+            (Some(i), false) => i.saturating_sub(1),
+        };
+        if search_focused {
+            ctx.memory_mut(|m| m.surrender_focus(egui::Id::unique("search")));
+        }
+        if current != Some(next) {
+            let session = self.sessions[list[next]].clone();
+            self.select(&session);
+            self.scroll_list = true;
+        }
+    }
+
+    pub(crate) fn has_filters(&self) -> bool {
+        !self.filter.trim().is_empty()
+            || self.project_filter.is_some()
+            || self.period != Period::Any
+            || Source::ALL
+                .iter()
+                .any(|s| !self.enabled.contains(s) && self.sessions.iter().any(|x| x.source == *s))
+    }
+
+    pub(crate) fn clear_filters(&mut self) {
+        self.filter.clear();
+        self.project_filter = None;
+        self.period = Period::Any;
+        self.enabled = Source::ALL.to_vec();
+    }
+
+    pub(crate) fn projects(&self) -> Vec<(String, String)> {
+        let mut projects: Vec<(String, String)> = self
+            .sessions
+            .iter()
+            .filter(|s| !s.project.trim().is_empty())
+            .map(|s| (s.project.clone(), s.project_name()))
+            .collect();
+        projects.sort_by_key(|a| a.1.to_lowercase());
+        projects.dedup_by(|a, b| a.0 == b.0);
+        projects
+    }
+
+    pub(crate) fn toggle_checked(&mut self, key: String) {
+        if !self.checked.remove(&key) {
+            self.checked.insert(key);
+        }
+    }
+
+    pub(crate) fn check_all_visible(&mut self) {
+        for index in self.filtered() {
+            self.checked.insert(self.sessions[index].key());
+        }
+    }
+
+    pub(crate) fn exit_selecting(&mut self) {
+        self.selecting = false;
+        self.checked.clear();
+    }
+
+    pub(crate) fn trash_one(&mut self, key: &str) {
+        let Some(session) = self.sessions.iter().find(|s| s.key() == key).cloned() else {
+            return;
+        };
+        self.status = match sources::trash(&session) {
+            Ok(path) => format!("Movido para {}", path.display()),
+            Err(err) => format!("Falha ao remover: {err:#}"),
+        };
+        self.selected = None;
+        self.detail = None;
+        self.reload();
+    }
+
+    pub(crate) fn trash_many(&mut self, keys: Vec<String>) {
+        // shortcut: one open/transaction per session; batch if bulk deletes get slow.
+        let mut moved = 0usize;
+        let mut failures = 0usize;
+        for key in keys {
+            let Some(session) = self.sessions.iter().find(|s| s.key() == key).cloned() else {
+                continue;
+            };
+            match sources::trash(&session) {
+                Ok(_) => moved += 1,
+                Err(_) => failures += 1,
+            }
+        }
+
+        self.status = if failures == 0 {
+            format!("{moved} conversa(s) movida(s) para a lixeira")
+        } else {
+            format!("{moved} movida(s), {failures} falha(s)")
+        };
+        self.selected = None;
+        self.detail = None;
+        self.exit_selecting();
+        self.reload();
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        self.ensure_detail();
+        self.persist_settings();
+        let ctx = ui.ctx().clone();
+
+        // Relê as conversas ao voltar para a janela: o que mudou nos outros apps
+        // aparece sozinho, sem precisar do botão.
+        let focused = ctx.input(|i| i.viewport().focused).unwrap_or(true);
+        if focused && !self.focused {
+            self.reload();
+        }
+        self.focused = focused;
+        self.keyboard_nav(&ctx);
+        if ctx.input_mut(|i| {
+            i.consume_key(egui::Modifiers::NONE, egui::Key::F5)
+                || i.consume_key(egui::Modifiers::COMMAND, egui::Key::R)
+        }) {
+            self.reload();
+        }
+
+        // Follow live OS theme changes while in "Sistema".
+        if self.theme == egui::ThemePreference::System
+            && let Some(system) = ctx.system_theme()
+        {
+            let light = system == egui::Theme::Light;
+            if light != theme::is_light() {
+                theme::apply_palette(&ctx, light);
+            }
+        }
+
+        if ctx.input(|i| i.key_pressed(egui::Key::F1)) {
+            self.help = !self.help;
+        }
+        if self.help {
+            self.show_help(&ctx);
+        }
+
+        if !self.help
+            && self.confirm.is_none()
+            && self.selecting
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        {
+            self.exit_selecting();
+        }
+
+        if !self.help
+            && self.confirm.is_none()
+            && self.trash
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        {
+            self.trash = false;
+            self.trash_selected = None;
+        }
+
+        if !self.help
+            && self.confirm.is_none()
+            && self.purge.is_none()
+            && !self.empty_trash
+            && self.trash
+            && !ctx.text_edit_focused()
+            && ctx.input(|i| i.key_pressed(egui::Key::Delete))
+        {
+            self.purge = self.trash_selected.clone();
+        }
+
+        if !self.help
+            && self.confirm.is_none()
+            && !self.trash
+            && !ctx.text_edit_focused()
+            && ctx.input(|i| i.key_pressed(egui::Key::Delete))
+        {
+            if self.selecting {
+                if !self.checked.is_empty() {
+                    self.confirm = Some(Confirm::Many(self.checked.iter().cloned().collect()));
+                }
+            } else if let Some(key) = self.selected.clone() {
+                self.confirm = Some(Confirm::One(key));
+            }
+        }
+
+        self.header_panel(ui);
+        self.status_panel(ui);
+        self.list_panel(ui);
+        self.detail_panel(ui);
+        self.confirm_modal(&ctx);
+        self.purge_modal(&ctx);
+        self.empty_trash_modal(&ctx);
+    }
+}
+
+pub(crate) fn theme_preference(key: &str) -> egui::ThemePreference {
+    match key {
+        "light" => egui::ThemePreference::Light,
+        "dark" => egui::ThemePreference::Dark,
+        _ => egui::ThemePreference::System,
+    }
+}

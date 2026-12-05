@@ -2,6 +2,7 @@
 name = "chathist"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.91"
 license = "MIT"
 description = "Histórico local de conversas de agentes de código, em um só lugar"
 repository = "https://github.com/lucascampos42/chathist"
@@ -21,3 +22,25 @@ serde_json = "1.0.154"
 # Só é usado quando o alvo é Windows; fica aqui para o build.rs compilar em
 # qualquer host (inclusive cross-compile para o Windows).
 winresource = "0.1.34"
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+print_stderr = "allow"
+needless_pass_by_value = "warn"
+redundant_clone = "warn"
+semicolon_if_nothing_returned = "warn"
+uninlined_format_args = "warn"
+manual_let_else = "warn"
+explicit_iter_loop = "warn"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

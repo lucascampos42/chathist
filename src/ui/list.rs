@@ -1,0 +1,727 @@
+//! Painel da lista: busca, filtros e linhas das conversas.
+
+use eframe::egui;
+use egui::{
+    Align, Button, Color32, Frame, Label, Layout, Margin, Response, RichText, Sense, Stroke,
+    StrokeKind, Ui,
+};
+
+use crate::app::*;
+use crate::filters::*;
+use crate::model::{self, Session, Source};
+use crate::theme;
+use crate::ui::widgets::*;
+
+impl App {
+    /// Busca com lupa, botão de limpar, `Ctrl+F` para focar e `Esc` para limpar.
+    pub(crate) fn search_field(&mut self, ui: &mut Ui) {
+        let id = egui::Id::unique("search");
+        let focused = ui.memory(|m| m.has_focus(id));
+        let stroke = if focused {
+            Stroke::new(1.5, theme::accent())
+        } else {
+            Stroke::new(1.0, theme::hairline())
+        };
+        Frame::new()
+            .fill(theme::bg())
+            .stroke(stroke)
+            .corner_radius(11)
+            .inner_margin(Margin {
+                left: 10,
+                right: 8,
+                top: 6,
+                bottom: 6,
+            })
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.set_min_height(24.0);
+                    let (icon, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), Sense::hover());
+                    let color = if focused {
+                        theme::accent()
+                    } else {
+                        theme::faint()
+                    };
+                    let center = icon.center() - egui::vec2(1.0, 1.0);
+                    ui.painter()
+                        .circle_stroke(center, 5.0, Stroke::new(1.6, color));
+                    ui.painter().line_segment(
+                        [center + egui::vec2(3.7, 3.7), center + egui::vec2(7.0, 7.0)],
+                        Stroke::new(1.8, color),
+                    );
+                    ui.add_space(4.0);
+
+                    let has_text = !self.filter.is_empty();
+                    let right = if has_text { 26.0 } else { 52.0 };
+                    let edit = ui.add(
+                        egui::TextEdit::singleline(&mut self.filter)
+                            .id(id)
+                            .hint_text(
+                                RichText::new("Buscar no título, no projeto e na conversa")
+                                    .color(theme::faint()),
+                            )
+                            .font(theme::ui(14.0))
+                            .text_color(theme::text())
+                            .desired_width((ui.available_width() - right).max(60.0))
+                            .frame(Frame::NONE)
+                            .margin(Margin::ZERO)
+                            .min_size(egui::vec2(0.0, 22.0))
+                            .align(egui::Align2::LEFT_CENTER),
+                    );
+                    if edit.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        self.filter.clear();
+                    }
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if has_text {
+                            let clear = ui
+                                .add(
+                                    Button::new(
+                                        RichText::new("✕")
+                                            .font(theme::ui(12.0))
+                                            .color(theme::dim()),
+                                    )
+                                    .fill(theme::raised())
+                                    .corner_radius(99)
+                                    .min_size(egui::vec2(20.0, 20.0)),
+                                )
+                                .on_hover_text("Limpar busca (Esc)");
+                            if clear.clicked() {
+                                self.filter.clear();
+                                ui.memory_mut(|m| m.request_focus(id));
+                            }
+                        } else if !focused {
+                            let galley = ui.painter().layout_no_wrap(
+                                "Ctrl F".to_string(),
+                                theme::mono(10.5),
+                                theme::faint(),
+                            );
+                            let size = galley.size() + egui::vec2(10.0, 4.0);
+                            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                            ui.painter().rect_stroke(
+                                rect,
+                                5.0,
+                                Stroke::new(1.0, theme::hairline()),
+                                StrokeKind::Inside,
+                            );
+                            ui.painter().galley(
+                                rect.center() - galley.size() / 2.0,
+                                galley,
+                                theme::faint(),
+                            );
+                        }
+                    });
+                });
+            });
+
+        let shortcut = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F));
+        if shortcut {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+    }
+
+    pub(crate) fn list_panel(&mut self, ui: &mut Ui) {
+        let mut select_now: Option<usize> = None;
+        let mut hover_now: Option<String> = None;
+        let mut toggle_now: Option<String> = None;
+        let mut trash_now: Option<String> = None;
+
+        egui::Panel::left("list")
+            .resizable(true)
+            .default_size(428.0)
+            .min_size(344.0)
+            .max_size(600.0)
+            .frame(Frame::new().fill(theme::panel()).inner_margin(Margin::ZERO))
+            .show(ui, |ui| {
+                if self.trash {
+                    self.trash_panel(ui);
+                    return;
+                }
+
+                Frame::new()
+                    .inner_margin(Margin {
+                        left: 22,
+                        right: 22,
+                        top: 16,
+                        bottom: 14,
+                    })
+                    .show(ui, |ui| {
+                        self.search_field(ui);
+
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("Conversas")
+                                    .font(theme::ui(12.5))
+                                    .color(theme::dim()),
+                            );
+                            ui.add_space(5.0);
+                            ui.label(
+                                RichText::new(format!("{}", self.filtered().len()))
+                                    .font(theme::mono(11.0))
+                                    .color(theme::faint()),
+                            );
+                            ui.add_space(4.0);
+                            ui.menu_button(
+                                RichText::new(format!("{} ▾", self.sort.label()))
+                                    .font(theme::ui(12.0))
+                                    .color(theme::faint()),
+                                |ui| {
+                                    for option in SortBy::ALL {
+                                        if ui
+                                            .selectable_label(self.sort == option, option.label())
+                                            .clicked()
+                                        {
+                                            self.sort = option;
+                                            ui.close();
+                                        }
+                                    }
+                                },
+                            )
+                            .response
+                            .on_hover_text("Ordenar a lista");
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let label = if self.selecting {
+                                    "Cancelar"
+                                } else {
+                                    "Selecionar"
+                                };
+                                let color = if self.selecting {
+                                    theme::accent()
+                                } else {
+                                    theme::faint()
+                                };
+                                if ui
+                                    .add(
+                                        Button::new(
+                                            RichText::new(label).font(theme::ui(12.0)).color(color),
+                                        )
+                                        .frame(false),
+                                    )
+                                    .on_hover_text("Excluir várias conversas de uma vez")
+                                    .clicked()
+                                {
+                                    if self.selecting {
+                                        self.exit_selecting();
+                                    } else {
+                                        self.selecting = true;
+                                    }
+                                }
+                                ui.add_space(12.0);
+                                if ui
+                                    .add(
+                                        Button::new(
+                                            RichText::new("Lixeira")
+                                                .font(theme::ui(12.0))
+                                                .color(theme::faint()),
+                                        )
+                                        .frame(false),
+                                    )
+                                    .on_hover_text("Conversas movidas para a lixeira")
+                                    .clicked()
+                                {
+                                    self.trash = true;
+                                    self.selecting = false;
+                                    self.load_trash();
+                                }
+                            });
+                        });
+
+                        if self.selecting {
+                            ui.add_space(8.0);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(format!("{} selecionada(s)", self.checked.len()))
+                                        .font(theme::ui(12.0))
+                                        .color(if self.checked.is_empty() {
+                                            theme::faint()
+                                        } else {
+                                            theme::accent()
+                                        }),
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    let can_delete = !self.checked.is_empty();
+                                    let delete = Button::new(
+                                        RichText::new("Excluir").font(theme::ui(12.0)).color(
+                                            if can_delete {
+                                                theme::danger()
+                                            } else {
+                                                theme::faint()
+                                            },
+                                        ),
+                                    )
+                                    .frame(false);
+                                    if ui.add_enabled(can_delete, delete).clicked() {
+                                        self.confirm = Some(Confirm::Many(
+                                            self.checked.iter().cloned().collect(),
+                                        ));
+                                    }
+                                    ui.add_space(2.0);
+                                    if ui
+                                        .add(
+                                            Button::new(
+                                                RichText::new("Todas")
+                                                    .font(theme::ui(12.0))
+                                                    .color(theme::faint()),
+                                            )
+                                            .frame(false),
+                                        )
+                                        .on_hover_text("Selecionar as conversas visíveis")
+                                        .clicked()
+                                    {
+                                        self.check_all_visible();
+                                    }
+                                    ui.add_space(2.0);
+                                    if ui
+                                        .add_enabled(
+                                            !self.checked.is_empty(),
+                                            Button::new(
+                                                RichText::new("Limpar")
+                                                    .font(theme::ui(12.0))
+                                                    .color(theme::faint()),
+                                            )
+                                            .frame(false),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.checked.clear();
+                                    }
+                                });
+                            });
+                        }
+
+                        ui.add_space(10.0);
+                        ui.horizontal_wrapped(|ui| {
+                            for source in Source::ALL {
+                                let count =
+                                    self.sessions.iter().filter(|s| s.source == source).count();
+                                if count == 0 {
+                                    continue;
+                                }
+                                let active = self.enabled.contains(&source);
+                                if chip(ui, source, active).clicked() {
+                                    if active {
+                                        self.enabled.retain(|s| *s != source);
+                                    } else {
+                                        self.enabled.push(source);
+                                    }
+                                }
+                            }
+                        });
+
+                        ui.add_space(8.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new("período")
+                                    .font(theme::ui(11.5))
+                                    .color(theme::faint()),
+                            );
+                            ui.add_space(2.0);
+                            for period in Period::ALL {
+                                if period_chip(ui, period.label(), self.period == period).clicked()
+                                {
+                                    self.period = period;
+                                }
+                            }
+                            if self.has_filters() {
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if ui
+                                        .add(
+                                            Button::new(
+                                                RichText::new("Limpar filtros")
+                                                    .font(theme::ui(12.0))
+                                                    .color(theme::accent()),
+                                            )
+                                            .frame(false),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.clear_filters();
+                                    }
+                                });
+                            }
+                        });
+
+                        ui.add_space(10.0);
+                        let projects = self.projects();
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("projeto")
+                                    .font(theme::ui(11.5))
+                                    .color(theme::faint()),
+                            );
+                            ui.add_space(2.0);
+                            let selected = self
+                                .project_filter
+                                .as_deref()
+                                .map(Session::project_label)
+                                .unwrap_or_else(|| "Todos os projetos".to_string());
+                            let trash_room = if self.project_filter.is_some() {
+                                34.0
+                            } else {
+                                0.0
+                            };
+                            let width = (ui.available_width() - 4.0 - trash_room).max(120.0);
+                            egui::ComboBox::from_id_salt("project-filter")
+                                .selected_text(
+                                    RichText::new(selected)
+                                        .font(theme::ui(12.0))
+                                        .color(theme::text()),
+                                )
+                                .width(width)
+                                .show_ui(ui, |ui| {
+                                    if ui
+                                        .selectable_label(
+                                            self.project_filter.is_none(),
+                                            "Todos os projetos",
+                                        )
+                                        .clicked()
+                                    {
+                                        self.project_filter = None;
+                                    }
+                                    for (path, label) in &projects {
+                                        let active =
+                                            self.project_filter.as_deref() == Some(path.as_str());
+                                        let response = ui.selectable_label(active, label);
+                                        if response.clicked() {
+                                            self.project_filter = Some(path.clone());
+                                        }
+                                        response.on_hover_text(path);
+                                    }
+                                });
+                            if let Some(project) = self.project_filter.clone() {
+                                let keys: Vec<String> = self
+                                    .sessions
+                                    .iter()
+                                    .filter(|s| s.project == project)
+                                    .map(|s| s.key())
+                                    .collect();
+                                let trash = trash_button(ui).on_hover_text(format!(
+                                    "Mover as {} conversas deste projeto para a lixeira",
+                                    keys.len()
+                                ));
+                                if trash.clicked() && !keys.is_empty() {
+                                    self.confirm = Some(Confirm::Many(keys));
+                                }
+                            }
+                        });
+                    });
+
+                let top = ui.cursor().top();
+                ui.painter().hline(
+                    ui.max_rect().x_range(),
+                    top,
+                    Stroke::new(1.0, theme::hairline()),
+                );
+
+                let filtered = self.filtered();
+                if filtered.is_empty() {
+                    ui.add_space(40.0);
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            RichText::new("Nada encontrado")
+                                .font(theme::display(20.0))
+                                .color(theme::dim()),
+                        );
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new("Ajuste a busca, o app ou o projeto.")
+                                .font(theme::ui(13.0))
+                                .color(theme::faint()),
+                        );
+                    });
+                    return;
+                }
+
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let now = chrono::Local::now();
+                        let mut group = String::new();
+                        for index in filtered {
+                            let session = &self.sessions[index];
+                            let label = model::date_group(session.updated, now);
+                            if self.sort.by_date() && label != group {
+                                group_header(ui, &label, group.is_empty());
+                                group = label;
+                            }
+                            let key = session.key();
+                            let selected = self.selected.as_deref() == Some(key.as_str());
+                            let hovered = self.hovered.as_deref() == Some(key.as_str());
+                            let check = self.selecting.then(|| self.checked.contains(&key));
+                            let (response, action) = session_row(
+                                ui,
+                                session,
+                                selected,
+                                hovered,
+                                check,
+                                &row_meta(session, self.message_count(session)),
+                            );
+                            if selected && self.scroll_list {
+                                response.scroll_to_me(None);
+                                self.scroll_list = false;
+                            }
+                            match action {
+                                RowAction::Open => {
+                                    if self.selecting {
+                                        toggle_now = Some(key.clone());
+                                    } else {
+                                        select_now = Some(index);
+                                    }
+                                }
+                                RowAction::Trash => trash_now = Some(key.clone()),
+                                RowAction::None => {}
+                            }
+                            if response.hovered() {
+                                hover_now = Some(key);
+                            }
+                        }
+                    });
+
+                let rect = ui.max_rect();
+                ui.painter().vline(
+                    rect.right(),
+                    rect.y_range(),
+                    Stroke::new(1.0, theme::hairline()),
+                );
+            });
+
+        self.hovered = hover_now;
+        if let Some(key) = toggle_now {
+            self.toggle_checked(key);
+        }
+        if let Some(key) = trash_now {
+            self.confirm = Some(Confirm::One(key));
+        }
+        if let Some(index) = select_now {
+            let session = self.sessions[index].clone();
+            self.select(&session);
+        }
+    }
+}
+
+pub(crate) fn session_row(
+    ui: &mut Ui,
+    session: &Session,
+    selected: bool,
+    hovered: bool,
+    check: Option<bool>,
+    meta: &str,
+) -> (Response, RowAction) {
+    let highlighted = selected || check == Some(true);
+    let fill = if highlighted {
+        theme::raised()
+    } else if hovered {
+        theme::hover()
+    } else {
+        Color32::TRANSPARENT
+    };
+    let mut trash_rect: Option<egui::Rect> = None;
+
+    let response = Frame::new()
+        .fill(fill)
+        .inner_margin(Margin {
+            left: 22,
+            right: 22,
+            top: 13,
+            bottom: 13,
+        })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let text_width = (ui.available_width() - 32.0).max(80.0);
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(text_width);
+                    ui.horizontal(|ui| {
+                        if let Some(checked) = check {
+                            checkbox(ui, checked);
+                        }
+                        ui.add(
+                            Label::new(
+                                RichText::new(session.title_or_id())
+                                    .font(theme::ui(15.0))
+                                    .color(theme::text()),
+                            )
+                            .truncate(),
+                        );
+                    });
+                    ui.add_space(5.0);
+                    ui.horizontal(|ui| {
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(7.0, 7.0), Sense::hover());
+                        ui.painter().circle_filled(
+                            rect.center(),
+                            3.0,
+                            theme::source_color(session.source),
+                        );
+                        let reserve = 88.0;
+                        let width = (ui.available_width() - reserve).max(60.0);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(width, 18.0),
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                ui.add(
+                                    Label::new(
+                                        RichText::new(session.project_name())
+                                            .font(theme::mono(12.5))
+                                            .color(theme::dim()),
+                                    )
+                                    .truncate(),
+                                );
+                                if !meta.is_empty() {
+                                    ui.add(
+                                        Label::new(
+                                            RichText::new(format!("· {meta}"))
+                                                .font(theme::mono(11.0))
+                                                .color(theme::faint()),
+                                        )
+                                        .truncate(),
+                                    );
+                                }
+                            },
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.add(Label::new(
+                                RichText::new(session.updated_short())
+                                    .font(theme::mono(11.0))
+                                    .color(theme::faint()),
+                            ));
+                        });
+                    });
+                });
+
+                if check.is_none() {
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), Sense::hover());
+                    let over = ui.rect_contains_pointer(rect);
+                    if over {
+                        ui.painter().rect_filled(rect, 5.0, theme::hover());
+                    }
+                    let color = if over {
+                        theme::danger()
+                    } else {
+                        Color32::from_rgba_unmultiplied(
+                            theme::danger().r(),
+                            theme::danger().g(),
+                            theme::danger().b(),
+                            150,
+                        )
+                    };
+                    trash_glyph(ui, rect, color);
+                    trash_rect = Some(rect);
+                }
+            });
+        })
+        .response;
+
+    if highlighted {
+        let rect = response.rect;
+        ui.painter().rect_filled(
+            egui::Rect::from_min_size(rect.left_top(), egui::vec2(2.0, rect.height())),
+            0,
+            theme::accent(),
+        );
+    }
+
+    ui.painter().hline(
+        response.rect.x_range(),
+        response.rect.bottom(),
+        Stroke::new(1.0, Color32::from_rgba_unmultiplied(0x23, 0x28, 0x31, 150)),
+    );
+
+    let response = response.interact(Sense::click()).on_hover_text(format!(
+        "{}\n{}",
+        session.source.label(),
+        session.updated_str()
+    ));
+
+    let action = if response.clicked() {
+        match trash_rect {
+            Some(rect)
+                if response
+                    .hover_pos()
+                    .is_some_and(|p| rect.expand(2.0).contains(p)) =>
+            {
+                RowAction::Trash
+            }
+            _ => RowAction::Open,
+        }
+    } else {
+        RowAction::None
+    };
+
+    (response, action)
+}
+
+/// "42 msgs · opus-5-5": o que se sabe da conversa além do projeto.
+pub(crate) fn row_meta(session: &Session, count: Option<usize>) -> String {
+    let mut parts = Vec::new();
+    if let Some(n) = count.filter(|n| *n > 0) {
+        parts.push(if n == 1 {
+            "1 msg".to_string()
+        } else {
+            format!("{n} msgs")
+        });
+    }
+    let model = session
+        .model
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .trim_start_matches("claude-");
+    if !model.is_empty() {
+        parts.push(model.to_string());
+    }
+    parts.join(" · ")
+}
+
+pub(crate) fn group_header(ui: &mut Ui, label: &str, first: bool) {
+    ui.add_space(if first { 8.0 } else { 14.0 });
+    ui.horizontal(|ui| {
+        ui.add_space(22.0);
+        ui.label(
+            RichText::new(label.to_uppercase())
+                .font(theme::ui(10.5))
+                .color(theme::faint()),
+        );
+    });
+    ui.add_space(2.0);
+}
+
+pub(crate) fn chip(ui: &mut Ui, source: Source, active: bool) -> Response {
+    let color = theme::source_color(source);
+    let text_color = if active { color } else { theme::faint() };
+    let fill = if active {
+        Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 24)
+    } else {
+        Color32::TRANSPARENT
+    };
+    ui.add(
+        Button::new(
+            RichText::new(source.label())
+                .font(theme::ui(12.0))
+                .color(text_color),
+        )
+        .fill(fill)
+        .stroke(Stroke::NONE)
+        .corner_radius(20)
+        .min_size(egui::vec2(0.0, 25.0)),
+    )
+}
+
+pub(crate) fn period_chip(ui: &mut Ui, label: &str, active: bool) -> Response {
+    let (text, fill, stroke) = if active {
+        (theme::accent(), theme::accent_soft(), Stroke::NONE)
+    } else {
+        (
+            theme::dim(),
+            Color32::TRANSPARENT,
+            Stroke::new(1.0, theme::hairline()),
+        )
+    };
+    ui.add(
+        Button::new(RichText::new(label).font(theme::ui(12.0)).color(text))
+            .fill(fill)
+            .stroke(stroke)
+            .corner_radius(20)
+            .min_size(egui::vec2(0.0, 25.0)),
+    )
+}

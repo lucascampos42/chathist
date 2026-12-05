@@ -33,7 +33,7 @@ tudo numa lista só, ordenada pela última atividade.
 
 ## Requisitos
 
-- Rust 1.85+ (edition 2024)
+- Rust 1.91+ (edition 2024)
 - Linux, macOS ou Windows com OpenGL (interface em `egui`/`eframe`)
 - No Linux, as bibliotecas de janela do `eframe` (X11/Wayland, `libxkbcommon`)
 - No Windows, toolchain MSVC (Build Tools do Visual Studio) ou GNU
@@ -58,8 +58,14 @@ Depois é só rodar `chathist`.
 ```sh
 cargo run              # compila em modo debug e abre o app
 cargo test             # roda os testes
-cargo clippy           # lint
+cargo fmt              # formata o código (regras em rustfmt.toml)
+cargo clippy --all-targets -- -D warnings   # lint, como no CI
 ```
+
+As regras de lint ficam em `[lints]` no `Cargo.toml` (mais o `clippy.toml`). O CI
+(`.github/workflows/ci.yml`) roda `cargo fmt --check` e o clippy sem nenhum aviso
+tolerado, e os testes no Linux, macOS e Windows, a cada push na `master` e em pull
+requests.
 
 ### Release
 
@@ -216,7 +222,16 @@ o app mostra um aviso em vez do comando.
 
 A lista vem agrupada por data da última atividade: **Hoje**, **Ontem**, **Últimos 7
 dias**, **Últimos 30 dias** e depois por mês. As setas `↑`/`↓` percorrem a lista e
-abrem cada conversa; com a busca em foco, `↓` entra na lista. No modo
+abrem cada conversa; com a busca em foco, `↓` entra na lista.
+
+Cada linha mostra o projeto e, quando se sabe, o número de mensagens e o modelo
+usado (ex.: `chathist · 42 msgs · opus-5-5`). O modelo vem do próprio app: Claude
+Code, Codex, OpenCode e Goose registram; o Antigravity não. A contagem aparece assim
+que a conversa é lida em segundo plano.
+
+O menu ao lado do total de conversas ordena a lista por **Mais recentes** (padrão),
+**Mais antigas**, **Nome** ou **Mais mensagens**. Os grupos por data só aparecem nas
+duas ordens por data. No modo
 **Selecionar**, `Enter` marca ou desmarca a conversa atual.
 
 ## Exportar
@@ -309,16 +324,27 @@ MVP. Escopo atual: listar, filtrar por app, projeto e texto, ver transcrição, 
 
 ```
 src/
-├── main.rs          # CLI (--list/--dump) e interface egui
-├── model.rs         # Session, Message, Source, Role
-├── theme.rs         # tema visual
+├── main.rs          # inicia o app
+├── cli.rs           # --list e --dump
+├── app.rs           # estado do app, recarga, índice da busca, teclado
+├── filters.rs       # período e ordenação
+├── search.rs        # casamento da busca e destaque
+├── export.rs        # salvar conversa em Markdown
+├── model.rs         # Session, Message, Source, Role, Markdown, grupos por data
+├── settings.rs      # preferências salvas
+├── theme.rs         # cores, fontes e temas claro/escuro
+├── ui/              # um arquivo por parte da janela
+│   ├── header.rs    # cabeçalho, logo, seletor de tema
+│   ├── list.rs      # busca, filtros e lista de conversas
+│   ├── detail.rs    # conversa aberta e transcrição
+│   ├── trash.rs     # tela da lixeira
+│   ├── modals.rs    # confirmações e ajuda
+│   └── widgets.rs   # peças visuais pequenas
 └── sources/         # um leitor por app: listar, detalhar, mover p/ lixeira
-    ├── mod.rs
-    ├── opencode.rs
-    ├── claude.rs
-    ├── codex.rs
-    ├── goose.rs
-    └── antigravity.rs
+    ├── mod.rs       # junta todos os apps
+    ├── trash.rs     # snapshot, apagar de vez e restaurar
+    ├── util.rs      # utilidades comuns
+    └── opencode.rs, claude.rs, codex.rs, goose.rs, antigravity.rs
 ```
 
 ## Licença
