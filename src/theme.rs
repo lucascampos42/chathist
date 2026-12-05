@@ -3,24 +3,101 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use egui::style::ScrollStyle;
 use egui::{
     Color32, Context, FontData, FontFamily, FontId, FontInsert, FontPriority, InsertFontFamily,
-    Stroke, TextStyle, Visuals,
+    Stroke, TextStyle, Theme, ThemePreference, Visuals,
 };
 
 use crate::model::Source;
 
-pub const BG: Color32 = Color32::from_rgb(0x0f, 0x11, 0x15);
-pub const PANEL: Color32 = Color32::from_rgb(0x0b, 0x0d, 0x10);
-pub const RAISED: Color32 = Color32::from_rgb(0x17, 0x1a, 0x21);
-pub const HOVER: Color32 = Color32::from_rgb(0x1e, 0x22, 0x2b);
-pub const HAIRLINE: Color32 = Color32::from_rgb(0x22, 0x27, 0x30);
-pub const TEXT: Color32 = Color32::from_rgb(0xec, 0xee, 0xf2);
-pub const DIM: Color32 = Color32::from_rgb(0x9c, 0xa3, 0xaf);
-pub const FAINT: Color32 = Color32::from_rgb(0x6b, 0x72, 0x80);
-pub const ACCENT: Color32 = Color32::from_rgb(0x8b, 0x8f, 0xfb);
-pub const ACCENT_SOFT: Color32 = Color32::from_rgba_premultiplied(0x19, 0x1a, 0x2d, 0x2e);
-pub const DANGER: Color32 = Color32::from_rgb(0xf0, 0x71, 0x6a);
+const DARK: Palette = Palette {
+    bg: Color32::from_rgb(0x0f, 0x11, 0x15),
+    panel: Color32::from_rgb(0x0b, 0x0d, 0x10),
+    raised: Color32::from_rgb(0x17, 0x1a, 0x21),
+    hover: Color32::from_rgb(0x1e, 0x22, 0x2b),
+    hairline: Color32::from_rgb(0x22, 0x27, 0x30),
+    text: Color32::from_rgb(0xec, 0xee, 0xf2),
+    dim: Color32::from_rgb(0x9c, 0xa3, 0xaf),
+    faint: Color32::from_rgb(0x6b, 0x72, 0x80),
+    accent: Color32::from_rgb(0x8b, 0x8f, 0xfb),
+    accent_soft: Color32::from_rgba_premultiplied(0x19, 0x1a, 0x2d, 0x2e),
+    danger: Color32::from_rgb(0xf0, 0x71, 0x6a),
+};
 
+const LIGHT: Palette = Palette {
+    bg: Color32::from_rgb(0xf4, 0xf5, 0xf7),
+    panel: Color32::from_rgb(0xec, 0xee, 0xf2),
+    raised: Color32::from_rgb(0xff, 0xff, 0xff),
+    hover: Color32::from_rgb(0xe6, 0xe8, 0xed),
+    hairline: Color32::from_rgb(0xd9, 0xdb, 0xe2),
+    text: Color32::from_rgb(0x19, 0x1b, 0x22),
+    dim: Color32::from_rgb(0x4e, 0x55, 0x61),
+    faint: Color32::from_rgb(0x6f, 0x76, 0x82),
+    accent: Color32::from_rgb(0x5a, 0x5e, 0xd6),
+    accent_soft: Color32::from_rgba_premultiplied(0x09, 0x09, 0x16, 0x1a),
+    danger: Color32::from_rgb(0xc1, 0x40, 0x3a),
+};
+
+struct Palette {
+    bg: Color32,
+    panel: Color32,
+    raised: Color32,
+    hover: Color32,
+    hairline: Color32,
+    text: Color32,
+    dim: Color32,
+    faint: Color32,
+    accent: Color32,
+    accent_soft: Color32,
+    danger: Color32,
+}
+
+static LIGHT_MODE: AtomicBool = AtomicBool::new(false);
 static HAS_DISPLAY: AtomicBool = AtomicBool::new(false);
+
+fn palette() -> &'static Palette {
+    if LIGHT_MODE.load(Ordering::Relaxed) {
+        &LIGHT
+    } else {
+        &DARK
+    }
+}
+
+pub fn is_light() -> bool {
+    LIGHT_MODE.load(Ordering::Relaxed)
+}
+
+pub fn bg() -> Color32 {
+    palette().bg
+}
+pub fn panel() -> Color32 {
+    palette().panel
+}
+pub fn raised() -> Color32 {
+    palette().raised
+}
+pub fn hover() -> Color32 {
+    palette().hover
+}
+pub fn hairline() -> Color32 {
+    palette().hairline
+}
+pub fn text() -> Color32 {
+    palette().text
+}
+pub fn dim() -> Color32 {
+    palette().dim
+}
+pub fn faint() -> Color32 {
+    palette().faint
+}
+pub fn accent() -> Color32 {
+    palette().accent
+}
+pub fn accent_soft() -> Color32 {
+    palette().accent_soft
+}
+pub fn danger() -> Color32 {
+    palette().danger
+}
 
 pub fn ui(size: f32) -> FontId {
     FontId::new(size, FontFamily::Proportional)
@@ -39,24 +116,72 @@ pub fn display(size: f32) -> FontId {
     FontId::new(size, family)
 }
 
+/// Resolves the user's preference into the concrete light/dark choice.
+pub fn resolve(ctx: &Context, preference: ThemePreference) -> bool {
+    match preference {
+        ThemePreference::Light => true,
+        ThemePreference::Dark => false,
+        ThemePreference::System => match ctx.system_theme() {
+            Some(theme) => theme == Theme::Light,
+            // winit has no theme on most Linux desktops; ask GNOME once.
+            None => system_is_light(),
+        },
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn system_is_light() -> bool {
+    let read = |key: &str| {
+        std::process::Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.interface", key])
+            .output()
+            .ok()
+            .map(|out| String::from_utf8_lossy(&out.stdout).to_lowercase())
+    };
+    if let Some(scheme) = read("color-scheme") {
+        if scheme.contains("dark") {
+            return false;
+        }
+        if scheme.contains("light") {
+            return true;
+        }
+    }
+    read("gtk-theme")
+        .map(|theme| !theme.contains("dark"))
+        .unwrap_or(false)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn system_is_light() -> bool {
+    false
+}
+
 pub fn source_color(source: Source) -> Color32 {
-    match source {
+    let color = match source {
         Source::OpenCode => Color32::from_rgb(0x7f, 0xb6, 0x9b),
         Source::Claude => Color32::from_rgb(0xd0, 0x8b, 0x6a),
         Source::Codex => Color32::from_rgb(0x74, 0xb3, 0xb8),
         Source::Antigravity => Color32::from_rgb(0xa5, 0x94, 0xd6),
         Source::AntigravityIde => Color32::from_rgb(0x89, 0xa9, 0xcc),
         Source::Goose => Color32::from_rgb(0xd8, 0xc0, 0x84),
-    }
+    };
+    if is_light() { darken(color) } else { color }
+}
+
+/// The source colors are tuned for dark backgrounds; darken them to stay
+/// readable on white.
+fn darken(color: Color32) -> Color32 {
+    let scale = |channel: u8| (channel as f32 * 0.62) as u8;
+    Color32::from_rgb(scale(color.r()), scale(color.g()), scale(color.b()))
 }
 
 pub fn role_color(role: crate::model::Role) -> Color32 {
     match role {
-        crate::model::Role::User => ACCENT,
-        crate::model::Role::Assistant => DIM,
-        crate::model::Role::System => FAINT,
-        crate::model::Role::Tool => FAINT,
-        crate::model::Role::Other => DIM,
+        crate::model::Role::User => accent(),
+        crate::model::Role::Assistant => dim(),
+        crate::model::Role::System => faint(),
+        crate::model::Role::Tool => faint(),
+        crate::model::Role::Other => dim(),
     }
 }
 
@@ -109,7 +234,12 @@ pub fn apply(ctx: &Context) {
         ],
         FontFamily::Monospace,
     );
-    ctx.set_theme(egui::ThemePreference::Dark);
+}
+
+/// Applies the light or dark palette to the active egui styles.
+pub fn apply_palette(ctx: &Context, light: bool) {
+    LIGHT_MODE.store(light, Ordering::Relaxed);
+
     ctx.all_styles_mut(|style| {
         style.text_styles = [
             (TextStyle::Heading, display(24.0)),
@@ -125,56 +255,66 @@ pub fn apply(ctx: &Context) {
         style.spacing.scroll = ScrollStyle::thin();
         style.animation_time = 0.12;
 
-        let mut visuals = Visuals::dark();
-        visuals.override_text_color = Some(TEXT);
-        visuals.panel_fill = BG;
-        visuals.window_fill = RAISED;
-        visuals.window_stroke = Stroke::new(1.0, HAIRLINE);
+        let mut visuals = if light {
+            Visuals::light()
+        } else {
+            Visuals::dark()
+        };
+        visuals.override_text_color = Some(text());
+        visuals.panel_fill = bg();
+        visuals.window_fill = raised();
+        visuals.window_stroke = Stroke::new(1.0, hairline());
         visuals.window_corner_radius = 14.into();
+        let shadow_alpha = if light { 40 } else { 110 };
         visuals.window_shadow = egui::Shadow {
             offset: [0, 10],
             blur: 32,
             spread: 0,
-            color: Color32::from_black_alpha(110),
+            color: Color32::from_black_alpha(shadow_alpha),
         };
         visuals.popup_shadow = egui::Shadow {
             offset: [0, 6],
             blur: 18,
             spread: 0,
-            color: Color32::from_black_alpha(90),
+            color: Color32::from_black_alpha(shadow_alpha / 2),
         };
         visuals.menu_corner_radius = 10.into();
-        visuals.extreme_bg_color = PANEL;
-        visuals.faint_bg_color = RAISED;
-        visuals.hyperlink_color = ACCENT;
-        visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(0x8b, 0x8f, 0xfb, 60);
-        visuals.selection.stroke = Stroke::new(1.0, ACCENT);
+        visuals.extreme_bg_color = panel();
+        visuals.faint_bg_color = raised();
+        visuals.hyperlink_color = accent();
+        visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(
+            accent().r(),
+            accent().g(),
+            accent().b(),
+            if light { 40 } else { 60 },
+        );
+        visuals.selection.stroke = Stroke::new(1.0, accent());
 
         let widgets = &mut visuals.widgets;
-        widgets.noninteractive.bg_fill = PANEL;
-        widgets.noninteractive.weak_bg_fill = PANEL;
-        widgets.noninteractive.bg_stroke = Stroke::new(1.0, HAIRLINE);
-        widgets.noninteractive.fg_stroke = Stroke::new(1.0, DIM);
+        widgets.noninteractive.bg_fill = panel();
+        widgets.noninteractive.weak_bg_fill = panel();
+        widgets.noninteractive.bg_stroke = Stroke::new(1.0, hairline());
+        widgets.noninteractive.fg_stroke = Stroke::new(1.0, dim());
         widgets.noninteractive.corner_radius = 9.into();
 
-        widgets.inactive.bg_fill = RAISED;
+        widgets.inactive.bg_fill = raised();
         widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
         widgets.inactive.bg_stroke = Stroke::NONE;
-        widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT);
+        widgets.inactive.fg_stroke = Stroke::new(1.0, text());
         widgets.inactive.corner_radius = 9.into();
 
         for widget in [&mut widgets.hovered, &mut widgets.active] {
-            widget.bg_fill = HOVER;
-            widget.weak_bg_fill = HOVER;
-            widget.bg_stroke = Stroke::new(1.0, HAIRLINE);
-            widget.fg_stroke = Stroke::new(1.0, TEXT);
+            widget.bg_fill = hover();
+            widget.weak_bg_fill = hover();
+            widget.bg_stroke = Stroke::new(1.0, hairline());
+            widget.fg_stroke = Stroke::new(1.0, text());
             widget.corner_radius = 9.into();
         }
 
-        widgets.open.bg_fill = HOVER;
-        widgets.open.weak_bg_fill = HOVER;
-        widgets.open.bg_stroke = Stroke::new(1.0, HAIRLINE);
-        widgets.open.fg_stroke = Stroke::new(1.0, TEXT);
+        widgets.open.bg_fill = hover();
+        widgets.open.weak_bg_fill = hover();
+        widgets.open.bg_stroke = Stroke::new(1.0, hairline());
+        widgets.open.fg_stroke = Stroke::new(1.0, text());
         widgets.open.corner_radius = 9.into();
 
         style.visuals = visuals;

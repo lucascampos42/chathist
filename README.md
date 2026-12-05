@@ -113,10 +113,25 @@ No Windows o comando sai no formato do PowerShell (`cd '<projeto>'; claude --res
 O Antigravity não tem linha de comando para retomar uma conversa; nesse caso
 o app mostra um aviso em vez do comando.
 
+## Tema
+
+O seletor no canto superior direito alterna entre **Sistema**, **Claro** e **Escuro**.
+**Sistema** segue o tema do desktop (no Linux, consulta o GNOME quando a janela não
+informa o tema). A escolha vale para a execução atual.
+
 ## Filtros
 
-A busca no topo da lista casa título, projeto e id. Os chips limitam por app e o
-seletor **projeto** mostra só as conversas daquele diretório. Os filtros se combinam.
+Todos os filtros se combinam:
+
+- **Busca**: casa título, projeto e id. `Ctrl+F` (`⌘F` no macOS) foca o campo,
+  `Esc` ou o **✕** limpam o texto.
+- **App**: os chips coloridos ligam e desligam cada app.
+- **Período**: *Tudo*, *Hoje*, *7 dias*, *30 dias* ou *Mais antigas*, pela data da
+  última atividade da conversa.
+- **Projeto**: o seletor mostra só as conversas daquele diretório; a lixeira ao lado
+  move todas as conversas do projeto para a lixeira.
+
+Com qualquer filtro ativo aparece **Limpar filtros**, que volta tudo ao padrão.
 
 ## Exclusão
 
