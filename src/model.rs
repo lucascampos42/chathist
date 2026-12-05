@@ -210,7 +210,12 @@ impl Session {
     }
 
     pub fn project_name(&self) -> String {
-        let trimmed = self.project.trim_end_matches('/');
+        Self::project_label(&self.project)
+    }
+
+    /// Last path component, with the home directory shown as `~`.
+    pub fn project_label(path: &str) -> String {
+        let trimmed = path.trim_end_matches('/');
         if let Ok(home) = std::env::var("HOME") {
             if !home.is_empty() && trimmed == home.trim_end_matches('/') {
                 return "~".to_string();
@@ -218,7 +223,7 @@ impl Session {
         }
         let name = trimmed.rsplit('/').next().unwrap_or("");
         if name.is_empty() {
-            self.project.clone()
+            path.to_string()
         } else {
             name.to_string()
         }

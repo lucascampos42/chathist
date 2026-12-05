@@ -95,6 +95,7 @@ struct App {
     sessions: Vec<Session>,
     warnings: Vec<String>,
     filter: String,
+    project_filter: Option<String>,
     enabled: Vec<Source>,
     selected: Option<String>,
     detail: Option<Detail>,
@@ -111,6 +112,7 @@ impl App {
             sessions: Vec::new(),
             warnings: Vec::new(),
             filter: String::new(),
+            project_filter: None,
             enabled: Source::ALL.to_vec(),
             selected: None,
             detail: None,
@@ -133,6 +135,12 @@ impl App {
             if !self.sessions.iter().any(|s| &s.key() == key) {
                 self.selected = None;
                 self.detail = None;
+            }
+        }
+
+        if let Some(project) = &self.project_filter {
+            if !self.sessions.iter().any(|s| &s.project == project) {
+                self.project_filter = None;
             }
         }
 
@@ -174,6 +182,11 @@ impl App {
             .enumerate()
             .filter(|(_, s)| self.enabled.contains(&s.source))
             .filter(|(_, s)| {
+                self.project_filter
+                    .as_ref()
+                    .is_none_or(|project| &s.project == project)
+            })
+            .filter(|(_, s)| {
                 needle.is_empty()
                     || s.title.to_lowercase().contains(&needle)
                     || s.project.to_lowercase().contains(&needle)
@@ -181,6 +194,18 @@ impl App {
             })
             .map(|(i, _)| i)
             .collect()
+    }
+
+    fn projects(&self) -> Vec<(String, String)> {
+        let mut projects: Vec<(String, String)> = self
+            .sessions
+            .iter()
+            .filter(|s| !s.project.trim().is_empty())
+            .map(|s| (s.project.clone(), s.project_name()))
+            .collect();
+        projects.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+        projects.dedup_by(|a, b| a.0 == b.0);
+        projects
     }
 
     fn toggle_checked(&mut self, key: String) {
@@ -521,6 +546,50 @@ impl eframe::App for App {
                                 }
                             }
                         });
+
+                        ui.add_space(10.0);
+                        let projects = self.projects();
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("projeto")
+                                    .font(theme::ui(11.5))
+                                    .color(theme::FAINT),
+                            );
+                            ui.add_space(2.0);
+                            let selected = self
+                                .project_filter
+                                .as_deref()
+                                .map(Session::project_label)
+                                .unwrap_or_else(|| "Todos os projetos".to_string());
+                            let width = (ui.available_width() - 4.0).max(120.0);
+                            egui::ComboBox::from_id_salt("project-filter")
+                                .selected_text(
+                                    RichText::new(selected)
+                                        .font(theme::ui(12.0))
+                                        .color(theme::TEXT),
+                                )
+                                .width(width)
+                                .show_ui(ui, |ui| {
+                                    if ui
+                                        .selectable_label(
+                                            self.project_filter.is_none(),
+                                            "Todos os projetos",
+                                        )
+                                        .clicked()
+                                    {
+                                        self.project_filter = None;
+                                    }
+                                    for (path, label) in &projects {
+                                        let active =
+                                            self.project_filter.as_deref() == Some(path.as_str());
+                                        let response = ui.selectable_label(active, label);
+                                        if response.clicked() {
+                                            self.project_filter = Some(path.clone());
+                                        }
+                                        response.on_hover_text(path);
+                                    }
+                                });
+                        });
                     });
 
                 let top = ui.cursor().top();
@@ -541,7 +610,7 @@ impl eframe::App for App {
                         );
                         ui.add_space(6.0);
                         ui.label(
-                            RichText::new("Ajuste a busca ou os filtros de app.")
+                            RichText::new("Ajuste a busca, o app ou o projeto.")
                                 .font(theme::ui(13.0))
                                 .color(theme::FAINT),
                         );
@@ -956,17 +1025,17 @@ fn session_row(
                             3.0,
                             theme::source_color(session.source),
                         );
-                        let reserve = 84.0;
+                        let reserve = 88.0;
                         let width = (ui.available_width() - reserve).max(60.0);
                         ui.allocate_ui_with_layout(
-                            egui::vec2(width, 16.0),
+                            egui::vec2(width, 18.0),
                             Layout::left_to_right(Align::Center),
                             |ui| {
                                 ui.add(
                                     Label::new(
                                         RichText::new(session.project_name())
-                                            .font(theme::mono(11.0))
-                                            .color(theme::FAINT),
+                                            .font(theme::mono(12.5))
+                                            .color(theme::DIM),
                                     )
                                     .truncate(),
                                 );
@@ -1221,7 +1290,7 @@ fn empty_detail(ui: &mut Ui) {
     ui.painter().text(
         egui::pos2(center.x, center.y + 16.0),
         egui::Align2::CENTER_CENTER,
-        "OpenCode, Claude Code e Antigravity, num só lugar.",
+        "OpenCode, Claude Code, Codex e Antigravity, num só lugar.",
         theme::ui(13.5),
         theme::FAINT,
     );

@@ -45,6 +45,11 @@ com um botão **Copiar** (clicar na barra do comando também copia):
 O Antigravity não tem linha de comando para retomar uma conversa; nesse caso
 o app mostra um aviso em vez do comando.
 
+## Filtros
+
+A busca no topo da lista casa título, projeto e id. Os chips limitam por app e o
+seletor **projeto** mostra só as conversas daquele diretório. Os filtros se combinam.
+
 ## Exclusão
 
 Nada é apagado de verdade:
@@ -68,4 +73,4 @@ no lado direito de cada linha da lista.
 
 ## Estado
 
-MVP. Escopo atual: listar, filtrar por app/texto, ver transcrição, copiar o comando de reabertura, excluir uma ou várias.
+MVP. Escopo atual: listar, filtrar por app, projeto e texto, ver transcrição, copiar o comando de reabertura, excluir uma ou várias.
