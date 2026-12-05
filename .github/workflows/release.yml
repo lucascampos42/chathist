@@ -51,7 +51,7 @@ jobs:
           SUMS
           chmod +x appimagetool
           ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool --runtime-file runtime $app chathist-linux-x86_64.AppImage
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux
           path: |
@@ -72,7 +72,7 @@ jobs:
           New-Item -ItemType Directory chathist-windows-x64 | Out-Null
           Copy-Item target/release/chathist.exe, LICENSE, README.md chathist-windows-x64/
           Compress-Archive chathist-windows-x64/* chathist-windows-x64.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: chathist-windows-x64.zip
@@ -101,7 +101,7 @@ jobs:
           bash packaging/macos/make-app.sh
           codesign --force --deep --sign - target/release/chathist.app
           ditto -c -k --keepParent target/release/chathist.app chathist-macos-universal.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos
           path: chathist-macos-universal.zip
