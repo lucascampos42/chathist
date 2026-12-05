@@ -85,6 +85,12 @@ enum Confirm {
     Many(Vec<String>),
 }
 
+enum RowAction {
+    None,
+    Open,
+    Trash,
+}
+
 struct App {
     sessions: Vec<Session>,
     warnings: Vec<String>,
@@ -261,6 +267,7 @@ impl eframe::App for App {
         let mut select_now: Option<usize> = None;
         let mut hover_now: Option<String> = None;
         let mut toggle_now: Option<String> = None;
+        let mut trash_now: Option<String> = None;
 
         egui::Panel::top("header")
             .exact_size(64.0)
@@ -295,23 +302,6 @@ impl eframe::App for App {
                         {
                             self.reload();
                         }
-                        ui.add_space(10.0);
-                        Frame::new()
-                            .fill(theme::PANEL)
-                            .stroke(Stroke::new(1.0, theme::HAIRLINE))
-                            .corner_radius(8)
-                            .inner_margin(Margin::symmetric(10, 4))
-                            .show(ui, |ui| {
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut self.filter)
-                                        .hint_text(RichText::new("Buscar…").color(theme::FAINT))
-                                        .font(theme::ui(13.0))
-                                        .text_color(theme::TEXT)
-                                        .desired_width(230.0)
-                                        .frame(Frame::NONE)
-                                        .margin(Margin::ZERO),
-                                );
-                            });
                     });
                 });
 
@@ -385,6 +375,24 @@ impl eframe::App for App {
                         bottom: 12,
                     })
                     .show(ui, |ui| {
+                        Frame::new()
+                            .fill(theme::BG)
+                            .stroke(Stroke::new(1.0, theme::HAIRLINE))
+                            .corner_radius(8)
+                            .inner_margin(Margin::symmetric(10, 5))
+                            .show(ui, |ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.filter)
+                                        .hint_text(RichText::new("Buscar…").color(theme::FAINT))
+                                        .font(theme::ui(13.0))
+                                        .text_color(theme::TEXT)
+                                        .desired_width(f32::INFINITY)
+                                        .frame(Frame::NONE)
+                                        .margin(Margin::ZERO),
+                                );
+                            });
+
+                        ui.add_space(12.0);
                         ui.horizontal(|ui| {
                             ui.label(
                                 RichText::new("Conversas")
@@ -545,13 +553,18 @@ impl eframe::App for App {
                             let selected = self.selected.as_deref() == Some(key.as_str());
                             let hovered = self.hovered.as_deref() == Some(key.as_str());
                             let check = self.selecting.then(|| self.checked.contains(&key));
-                            let response = session_row(ui, session, selected, hovered, check);
-                            if response.clicked() {
-                                if self.selecting {
-                                    toggle_now = Some(key.clone());
-                                } else {
-                                    select_now = Some(index);
+                            let (response, action) =
+                                session_row(ui, session, selected, hovered, check);
+                            match action {
+                                RowAction::Open => {
+                                    if self.selecting {
+                                        toggle_now = Some(key.clone());
+                                    } else {
+                                        select_now = Some(index);
+                                    }
                                 }
+                                RowAction::Trash => trash_now = Some(key.clone()),
+                                RowAction::None => {}
                             }
                             if response.hovered() {
                                 hover_now = Some(key);
@@ -570,6 +583,9 @@ impl eframe::App for App {
         self.hovered = hover_now;
         if let Some(key) = toggle_now {
             self.toggle_checked(key);
+        }
+        if let Some(key) = trash_now {
+            self.confirm = Some(Confirm::One(key));
         }
         if let Some(index) = select_now {
             let session = self.sessions[index].clone();
@@ -834,6 +850,14 @@ impl eframe::App for App {
                             decision = Some(true);
                         }
                     });
+
+                    if decision.is_none() {
+                        if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            decision = Some(true);
+                        } else if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                            decision = Some(false);
+                        }
+                    }
                 });
 
             if let Some(confirmed) = decision {
@@ -877,7 +901,7 @@ fn session_row(
     selected: bool,
     hovered: bool,
     check: Option<bool>,
-) -> Response {
+) -> (Response, RowAction) {
     let highlighted = selected || check == Some(true);
     let fill = if highlighted {
         theme::RAISED
@@ -886,6 +910,7 @@ fn session_row(
     } else {
         Color32::TRANSPARENT
     };
+    let mut trash_rect: Option<egui::Rect> = None;
 
     let response = Frame::new()
         .fill(fill)
@@ -897,47 +922,77 @@ fn session_row(
         })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            let text_width = (ui.available_width() - 28.0).max(80.0);
             ui.horizontal(|ui| {
-                if let Some(checked) = check {
-                    checkbox(ui, checked);
-                }
-                ui.add(
-                    Label::new(
-                        RichText::new(session.title_or_id())
-                            .font(theme::ui(13.0))
-                            .color(theme::TEXT),
-                    )
-                    .truncate(),
-                );
-            });
-            ui.add_space(3.0);
-            ui.horizontal(|ui| {
-                let (rect, _) = ui.allocate_exact_size(egui::vec2(6.0, 6.0), Sense::hover());
-                ui.painter()
-                    .circle_filled(rect.center(), 2.5, theme::source_color(session.source));
-                let reserve = 74.0;
-                let width = (ui.available_width() - reserve).max(60.0);
-                ui.allocate_ui_with_layout(
-                    egui::vec2(width, 14.0),
-                    Layout::left_to_right(Align::Center),
-                    |ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(text_width);
+                    ui.horizontal(|ui| {
+                        if let Some(checked) = check {
+                            checkbox(ui, checked);
+                        }
                         ui.add(
                             Label::new(
-                                RichText::new(session.project_name())
-                                    .font(theme::mono(10.0))
-                                    .color(theme::FAINT),
+                                RichText::new(session.title_or_id())
+                                    .font(theme::ui(13.0))
+                                    .color(theme::TEXT),
                             )
                             .truncate(),
                         );
-                    },
-                );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.add(Label::new(
-                        RichText::new(session.updated_short())
-                            .font(theme::mono(10.0))
-                            .color(theme::FAINT),
-                    ));
+                    });
+                    ui.add_space(3.0);
+                    ui.horizontal(|ui| {
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(6.0, 6.0), Sense::hover());
+                        ui.painter().circle_filled(
+                            rect.center(),
+                            2.5,
+                            theme::source_color(session.source),
+                        );
+                        let reserve = 74.0;
+                        let width = (ui.available_width() - reserve).max(60.0);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(width, 14.0),
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                ui.add(
+                                    Label::new(
+                                        RichText::new(session.project_name())
+                                            .font(theme::mono(10.0))
+                                            .color(theme::FAINT),
+                                    )
+                                    .truncate(),
+                                );
+                            },
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.add(Label::new(
+                                RichText::new(session.updated_short())
+                                    .font(theme::mono(10.0))
+                                    .color(theme::FAINT),
+                            ));
+                        });
+                    });
                 });
+
+                if check.is_none() {
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), Sense::hover());
+                    let over = ui.rect_contains_pointer(rect);
+                    if over {
+                        ui.painter().rect_filled(rect, 5.0, theme::HOVER);
+                    }
+                    let color = if over {
+                        theme::DANGER
+                    } else {
+                        Color32::from_rgba_unmultiplied(
+                            theme::DANGER.r(),
+                            theme::DANGER.g(),
+                            theme::DANGER.b(),
+                            150,
+                        )
+                    };
+                    trash_glyph(ui, rect, color);
+                    trash_rect = Some(rect);
+                }
             });
         })
         .response;
@@ -957,20 +1012,40 @@ fn session_row(
         Stroke::new(1.0, Color32::from_rgba_unmultiplied(0x23, 0x28, 0x31, 150)),
     );
 
-    response.interact(Sense::click()).on_hover_text(format!(
+    let response = response.interact(Sense::click()).on_hover_text(format!(
         "{}\n{}",
         session.source.label(),
         session.updated_str()
-    ))
+    ));
+
+    let action = if response.clicked() {
+        match trash_rect {
+            Some(rect)
+                if response
+                    .hover_pos()
+                    .is_some_and(|p| rect.expand(2.0).contains(p)) =>
+            {
+                RowAction::Trash
+            }
+            _ => RowAction::Open,
+        }
+    } else {
+        RowAction::None
+    };
+
+    (response, action)
 }
 
 fn trash_button(ui: &mut Ui) -> Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(30.0, 24.0), Sense::click());
-    let hovered = response.hovered();
-    if hovered {
+    if response.hovered() {
         ui.painter().rect_filled(rect, 6.0, theme::HOVER);
     }
-    let color = if hovered { theme::DANGER } else { theme::DIM };
+    trash_glyph(ui, rect, theme::DANGER);
+    response
+}
+
+fn trash_glyph(ui: &Ui, rect: egui::Rect, color: Color32) {
     let stroke = Stroke::new(1.3, color);
     let center = rect.center();
     let top = center.y - 4.5;
@@ -1020,8 +1095,6 @@ fn trash_button(ui: &mut Ui) -> Response {
             stroke,
         );
     }
-
-    response
 }
 
 fn checkbox(ui: &mut Ui, checked: bool) {

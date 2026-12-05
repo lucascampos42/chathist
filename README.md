@@ -47,7 +47,9 @@ Clique em **Selecionar** no topo da lista, marque as conversas e use **Excluir**
 A confirmação lista o que será movido antes de qualquer coisa.
 
 A tecla `Delete` também funciona: no modo normal abre a confirmação da conversa
-aberta; no modo de seleção, das conversas marcadas.
+aberta; no modo de seleção, das conversas marcadas. Com a confirmação aberta,
+`Enter` move para a lixeira e `Esc` cancela. O ícone de lixeira também aparece
+no lado direito de cada linha da lista.
 
 ## Estado
 
