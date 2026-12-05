@@ -104,9 +104,16 @@ pub fn detail(session: &Session) -> Result<Vec<Message>> {
 
 pub fn trash(session: &Session) -> Result<PathBuf> {
     let messages = detail(session).unwrap_or_default();
-    let snapshot = export_snapshot(session, &transcript(&messages))?;
+    let path = db_path()?;
+    let conn = Connection::open(&path)?;
+    let mut tables = Vec::new();
+    for (table, filter) in [("sessions", "id = ?1"), ("messages", "session_id = ?1")] {
+        let rows = super::dump_rows(&conn, table, filter, &session.id)?;
+        tables.push(serde_json::json!({ "table": table, "rows": rows }));
+    }
+    let restore = serde_json::json!({ "db": path.to_string_lossy(), "rows": tables });
+    let snapshot = export_snapshot(session, &transcript(&messages), restore)?;
 
-    let conn = Connection::open(db_path()?)?;
     let tx = conn.unchecked_transaction()?;
     tx.execute("DELETE FROM messages WHERE session_id = ?1", [&session.id])?;
     tx.execute("DELETE FROM sessions WHERE id = ?1", [&session.id])?;

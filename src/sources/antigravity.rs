@@ -209,7 +209,36 @@ fn push_run(runs: &mut Vec<String>, current: &mut Vec<u8>, min: usize) {
 pub fn trash(session: &Session) -> Result<PathBuf> {
     let store = store_for(session.source)?;
     let messages = detail(session).unwrap_or_default();
-    let snapshot = export_snapshot(session, &transcript(&messages))?;
+    let index_path = store.join("conversation_summaries.db");
+    let mut tables = Vec::new();
+    {
+        let conn = Connection::open_with_flags(&index_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        for (table, filter) in [
+            ("conversation_summaries", "conversation_id = ?1"),
+            (
+                "conversation_parents",
+                "conversation_id = ?1 OR parent_id = ?1",
+            ),
+            ("conversations_fts", "conversation_id = ?1"),
+        ] {
+            let rows = super::dump_rows(&conn, table, filter, &session.id).unwrap_or_default();
+            tables.push(serde_json::json!({ "table": table, "rows": rows }));
+        }
+    }
+    let raw_path = store
+        .join("conversations")
+        .join(format!("{}.db", session.id));
+    let mut restore = serde_json::json!({
+        "db": index_path.to_string_lossy(),
+        "rows": tables,
+    });
+    if raw_path.exists() {
+        restore["file"] = serde_json::json!({
+            "original": raw_path.to_string_lossy(),
+            "kept": format!("{}.db", safe_name(&session.id)),
+        });
+    }
+    let snapshot = export_snapshot(session, &transcript(&messages), restore)?;
 
     // Keep the raw conversation database next to the JSON snapshot.
     let raw = store

@@ -131,6 +131,8 @@ struct App {
     empty_trash: bool,
     help: bool,
     focused: bool,
+    scroll_match: bool,
+    scroll_list: bool,
     theme: egui::ThemePreference,
     ctx: egui::Context,
     /// Texto das conversas em minúsculas, para buscar no conteúdo.
@@ -174,6 +176,8 @@ impl App {
             empty_trash: false,
             help: false,
             focused: true,
+            scroll_match: false,
+            scroll_list: false,
             theme: theme_preference(&settings.theme),
             ctx: cc.egui_ctx.clone(),
             index: Arc::new(Mutex::new(HashMap::new())),
@@ -290,6 +294,22 @@ impl App {
         }
     }
 
+    fn restore_entry(&mut self, entry: &sources::TrashEntry) {
+        match sources::restore(entry) {
+            Ok(()) => {
+                self.status = format!(
+                    "“{}” restaurada no {}",
+                    entry.title_or_id(),
+                    entry.source.label()
+                );
+                self.trash_selected = None;
+                self.load_trash();
+                self.reload();
+            }
+            Err(err) => self.status = format!("Não foi possível restaurar: {err:#}"),
+        }
+    }
+
     fn load_trash(&mut self) {
         self.trash_entries = sources::trash_entries();
         if let Some(path) = &self.trash_selected
@@ -323,6 +343,7 @@ impl App {
         self.selected = Some(session.key());
         self.detail = None;
         self.status.clear();
+        self.scroll_match = !self.filter.trim().is_empty();
     }
 
     fn filtered(&self) -> Vec<usize> {
@@ -389,6 +410,7 @@ impl App {
             (vec!["Delete"], "Excluir a conversa aberta ou as marcadas"),
             (vec!["Enter"], "Confirmar a exclusão (Espaço também)"),
             (vec!["Esc"], "Cancelar uma confirmação"),
+            (vec!["↑", "↓"], "Percorrer e abrir as conversas da lista"),
             (vec!["F5"], "Atualizar a lista"),
             (vec![cmd, "R"], "Atualizar a lista"),
             (vec!["F1"], "Abrir ou fechar esta ajuda"),
@@ -507,6 +529,65 @@ impl App {
             });
         if response.should_close() {
             self.help = false;
+        }
+    }
+
+    /// ↑/↓ percorrem a lista e abrem a conversa; com a busca em foco, ↓ entra
+    /// na lista. No modo de seleção, Enter marca ou desmarca a conversa atual.
+    fn keyboard_nav(&mut self, ctx: &egui::Context) {
+        if self.trash
+            || self.help
+            || self.confirm.is_some()
+            || self.purge.is_some()
+            || self.empty_trash
+        {
+            return;
+        }
+        let search_focused = ctx.memory(|m| m.has_focus(egui::Id::unique("search")));
+        if ctx.text_edit_focused() && !search_focused {
+            return;
+        }
+        let (up, down, enter) = ctx.input(|i| {
+            (
+                i.key_pressed(egui::Key::ArrowUp),
+                i.key_pressed(egui::Key::ArrowDown),
+                i.key_pressed(egui::Key::Enter),
+            )
+        });
+        if search_focused && !down {
+            return;
+        }
+
+        if enter && self.selecting && !search_focused {
+            if let Some(key) = self.selected.clone() {
+                self.toggle_checked(key);
+            }
+            return;
+        }
+        if !up && !down {
+            return;
+        }
+
+        let list = self.filtered();
+        if list.is_empty() {
+            return;
+        }
+        let current = self
+            .selected
+            .as_ref()
+            .and_then(|key| list.iter().position(|&i| &self.sessions[i].key() == key));
+        let next = match (current, down) {
+            (None, _) => 0,
+            (Some(i), true) => (i + 1).min(list.len() - 1),
+            (Some(i), false) => i.saturating_sub(1),
+        };
+        if search_focused {
+            ctx.memory_mut(|m| m.surrender_focus(egui::Id::unique("search")));
+        }
+        if current != Some(next) {
+            let session = self.sessions[list[next]].clone();
+            self.select(&session);
+            self.scroll_list = true;
         }
     }
 
@@ -867,6 +948,26 @@ impl App {
                         if ui.add(purge).clicked() {
                             self.purge = Some(entry.path.clone());
                         }
+                        ui.add_space(6.0);
+                        let restore = Button::new(
+                            RichText::new("↩  Restaurar")
+                                .font(theme::ui(12.5))
+                                .color(theme::accent()),
+                        )
+                        .fill(theme::accent_soft())
+                        .stroke(Stroke::NONE)
+                        .corner_radius(7)
+                        .min_size(egui::vec2(0.0, 30.0));
+                        if ui
+                            .add(restore)
+                            .on_hover_text(format!(
+                                "Devolver a conversa ao {}",
+                                entry.source.label()
+                            ))
+                            .clicked()
+                        {
+                            self.restore_entry(&entry);
+                        }
                     });
                 });
 
@@ -937,7 +1038,7 @@ impl App {
                     ui.vertical(|ui| {
                         ui.set_max_width(max_width);
                         ui.add_space(18.0);
-                        transcript_ui(ui, &transcript_messages(&entry.transcript));
+                        transcript_ui(ui, &transcript_messages(&entry.transcript), "", &mut false);
                         ui.add_space(48.0);
                     });
                 });
@@ -958,6 +1059,7 @@ impl eframe::App for App {
             self.reload();
         }
         self.focused = focused;
+        self.keyboard_nav(&ctx);
         if ctx.input_mut(|i| {
             i.consume_key(egui::Modifiers::NONE, egui::Key::F5)
                 || i.consume_key(egui::Modifiers::COMMAND, egui::Key::R)
@@ -1433,14 +1535,25 @@ impl eframe::App for App {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
+                        let now = chrono::Local::now();
+                        let mut group = String::new();
                         for index in filtered {
                             let session = &self.sessions[index];
+                            let label = model::date_group(session.updated, now);
+                            if label != group {
+                                group_header(ui, &label, group.is_empty());
+                                group = label;
+                            }
                             let key = session.key();
                             let selected = self.selected.as_deref() == Some(key.as_str());
                             let hovered = self.hovered.as_deref() == Some(key.as_str());
                             let check = self.selecting.then(|| self.checked.contains(&key));
                             let (response, action) =
                                 session_row(ui, session, selected, hovered, check);
+                            if selected && self.scroll_list {
+                                response.scroll_to_me(None);
+                                self.scroll_list = false;
+                            }
                             match action {
                                 RowAction::Open => {
                                     if self.selecting {
@@ -1485,6 +1598,7 @@ impl eframe::App for App {
 
         let mut reload_detail = false;
         let mut ask_trash = false;
+        let mut export_status: Option<String> = None;
 
         egui::CentralPanel::default()
             .frame(Frame::new().fill(theme::bg()).inner_margin(Margin::ZERO))
@@ -1530,6 +1644,37 @@ impl eframe::App for App {
                                     .clicked()
                                 {
                                     reload_detail = true;
+                                }
+                                if let Some(detail) =
+                                    self.detail.as_ref().filter(|d| d.key == session.key())
+                                {
+                                    let md = model::markdown(session, &detail.messages);
+                                    ui.menu_button(
+                                        RichText::new("Exportar")
+                                            .font(theme::ui(12.5))
+                                            .color(theme::dim()),
+                                        |ui| {
+                                            if ui.button("Copiar como Markdown").clicked() {
+                                                ui.ctx().copy_text(md.clone());
+                                                export_status = Some(
+                                                    "Conversa copiada como Markdown".to_string(),
+                                                );
+                                                ui.close();
+                                            }
+                                            if ui.button("Salvar .md em Downloads").clicked() {
+                                                export_status =
+                                                    Some(match save_markdown(session, &md) {
+                                                        Ok(path) => {
+                                                            format!("Salvo em {}", path.display())
+                                                        }
+                                                        Err(err) => {
+                                                            format!("Falha ao salvar: {err:#}")
+                                                        }
+                                                    });
+                                                ui.close();
+                                            }
+                                        },
+                                    );
                                 }
                             });
                             ui.add_space(16.0);
@@ -1608,7 +1753,29 @@ impl eframe::App for App {
                                 ui.add_space(18.0);
                                 match &self.detail {
                                     Some(detail) if detail.key == session.key() => {
-                                        transcript_ui(ui, &detail.messages);
+                                        let needle = self.filter.trim().to_lowercase();
+                                        let hits: usize = detail
+                                            .messages
+                                            .iter()
+                                            .map(|m| match_ranges(&m.text, &needle).len())
+                                            .sum();
+                                        if hits > 0 {
+                                            pill(
+                                                ui,
+                                                &format!(
+                                                    "{hits} ocorrência(s) de “{}”",
+                                                    self.filter.trim()
+                                                ),
+                                                theme::accent(),
+                                                theme::accent_soft(),
+                                            );
+                                        }
+                                        transcript_ui(
+                                            ui,
+                                            &detail.messages,
+                                            &needle,
+                                            &mut self.scroll_match,
+                                        );
                                     }
                                     _ => {
                                         ui.label(
@@ -1626,6 +1793,9 @@ impl eframe::App for App {
 
         if reload_detail {
             self.detail = None;
+        }
+        if let Some(status) = export_status {
+            self.status = status;
         }
         if ask_trash && let Some(key) = &self.selected {
             self.confirm = Some(Confirm::One(key.clone()));
@@ -2570,6 +2740,58 @@ fn keycap(ui: &mut Ui, key: &str) {
         .galley(rect.center() - galley.size() / 2.0, galley, theme::text());
 }
 
+fn group_header(ui: &mut Ui, label: &str, first: bool) {
+    ui.add_space(if first { 8.0 } else { 14.0 });
+    ui.horizontal(|ui| {
+        ui.add_space(22.0);
+        ui.label(
+            RichText::new(label.to_uppercase())
+                .font(theme::ui(10.5))
+                .color(theme::faint()),
+        );
+    });
+    ui.add_space(2.0);
+}
+
+/// Grava a conversa em Markdown na pasta Downloads (ou na home, se não houver).
+fn save_markdown(session: &Session, markdown: &str) -> anyhow::Result<std::path::PathBuf> {
+    let dirs =
+        directories::UserDirs::new().ok_or_else(|| anyhow::anyhow!("home não encontrada"))?;
+    let dir = dirs
+        .download_dir()
+        .map(|d| d.to_path_buf())
+        .unwrap_or_else(|| dirs.home_dir().to_path_buf());
+    let slug: String = session
+        .title_or_id()
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>()
+        .split('-')
+        .filter(|p| !p.is_empty())
+        .take(8)
+        .collect::<Vec<_>>()
+        .join("-");
+    let name = if slug.is_empty() {
+        session.id.clone()
+    } else {
+        slug
+    };
+    let mut path = dir.join(format!("chathist-{name}.md"));
+    let mut n = 2;
+    while path.exists() {
+        path = dir.join(format!("chathist-{name}-{n}.md"));
+        n += 1;
+    }
+    std::fs::write(&path, markdown)?;
+    Ok(path)
+}
+
 fn trash_button(ui: &mut Ui) -> Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(30.0, 24.0), Sense::click());
     if response.hovered() {
@@ -2757,7 +2979,9 @@ fn empty_detail(ui: &mut Ui) {
     );
 }
 
-fn transcript_ui(ui: &mut Ui, messages: &[Message]) {
+/// `needle` em minúsculas destaca os trechos encontrados; com `scroll_first`
+/// a área rola até a primeira mensagem que tem um deles.
+fn transcript_ui(ui: &mut Ui, messages: &[Message], needle: &str, scroll_first: &mut bool) {
     if messages.is_empty() {
         ui.label(
             RichText::new("Sem texto recuperável nesta conversa.")
@@ -2799,7 +3023,10 @@ fn transcript_ui(ui: &mut Ui, messages: &[Message]) {
                 .inner_margin(Margin::symmetric(16, 12))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.add(Label::new(body_job(&message.text, 15.0, theme::text())).wrap());
+                    let response = ui.add(
+                        Label::new(body_job(&message.text, 15.0, theme::text(), needle)).wrap(),
+                    );
+                    scroll_if_match(&response, &message.text, needle, scroll_first);
                 });
         } else {
             let color = if message.role == Role::System {
@@ -2807,24 +3034,57 @@ fn transcript_ui(ui: &mut Ui, messages: &[Message]) {
             } else {
                 theme::text()
             };
-            ui.add(Label::new(body_job(&message.text, 15.0, color)).wrap());
+            let response = ui.add(Label::new(body_job(&message.text, 15.0, color, needle)).wrap());
+            scroll_if_match(&response, &message.text, needle, scroll_first);
         }
         previous = Some(message.role);
     }
 }
 
-fn body_job(text: &str, size: f32, color: Color32) -> egui::text::LayoutJob {
+fn scroll_if_match(response: &Response, text: &str, needle: &str, scroll_first: &mut bool) {
+    if *scroll_first && !match_ranges(text, needle).is_empty() {
+        response.scroll_to_me(Some(Align::Center));
+        *scroll_first = false;
+    }
+}
+
+/// Trechos de `text` que casam com `needle` (já em minúsculas), sem diferenciar
+/// maiúsculas. Se a conversão mudar o tamanho do texto, não destaca nada.
+fn match_ranges(text: &str, needle: &str) -> Vec<std::ops::Range<usize>> {
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let lower = text.to_lowercase();
+    if lower.len() != text.len() {
+        return Vec::new();
+    }
+    lower
+        .match_indices(needle)
+        .map(|(start, found)| start..start + found.len())
+        .filter(|r| text.is_char_boundary(r.start) && text.is_char_boundary(r.end))
+        .collect()
+}
+
+fn body_job(text: &str, size: f32, color: Color32, needle: &str) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::default();
-    job.append(
-        text,
-        0.0,
-        egui::TextFormat {
-            font_id: theme::ui(size),
-            color,
-            line_height: Some(size * 1.6),
-            ..Default::default()
-        },
-    );
+    let format = egui::TextFormat {
+        font_id: theme::ui(size),
+        color,
+        line_height: Some(size * 1.6),
+        ..Default::default()
+    };
+    let highlight = egui::TextFormat {
+        color: theme::text(),
+        background: Color32::from_rgba_unmultiplied(0xf5, 0xc2, 0x42, 90),
+        ..format.clone()
+    };
+    let mut at = 0;
+    for range in match_ranges(text, needle) {
+        job.append(&text[at..range.start], 0.0, format.clone());
+        job.append(&text[range.clone()], 0.0, highlight.clone());
+        at = range.end;
+    }
+    job.append(&text[at..], 0.0, format);
     job
 }
 
@@ -2832,6 +3092,16 @@ fn body_job(text: &str, size: f32, color: Color32) -> egui::text::LayoutJob {
 mod tests {
     use super::*;
     use crate::model::transcript;
+
+    #[test]
+    fn finds_matches_ignoring_case() {
+        assert_eq!(
+            match_ranges("Erro no Parser, outro erro", "erro"),
+            vec![0..4, 22..26]
+        );
+        assert!(match_ranges("abc", "").is_empty());
+        assert_eq!(match_ranges("Ação ação", "ação"), vec![0..6, 7..13]);
+    }
 
     #[test]
     fn parses_transcript_snapshot() {

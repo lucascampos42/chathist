@@ -61,11 +61,15 @@ pub fn detail(session: &Session) -> Result<Vec<Message>> {
 pub fn trash(session: &Session) -> Result<PathBuf> {
     let source = find_file(session)?;
     let messages = detail(session).unwrap_or_default();
-    let snapshot = export_snapshot(session, &transcript(&messages))?;
+    let kept = format!("{}.jsonl", safe_name(&session.id));
+    let restore = serde_json::json!({
+        "file": { "original": source.to_string_lossy(), "kept": kept },
+    });
+    let snapshot = export_snapshot(session, &transcript(&messages), restore)?;
 
     let dir = super::trash_root()?.join(Source::Codex.key());
     std::fs::create_dir_all(&dir)?;
-    let target = dir.join(format!("{}.jsonl", safe_name(&session.id)));
+    let target = dir.join(&kept);
 
     if std::fs::rename(&source, &target).is_err() {
         std::fs::copy(&source, &target)?;

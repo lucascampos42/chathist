@@ -21,7 +21,7 @@ tudo numa lista só, ordenada pela última atividade.
   (`claude --resume`, `codex resume`, `opencode --session`…), pronto para copiar.
 - 🗑️ **Limpa sem medo**: exclui uma conversa, várias ou um projeto inteiro. Nada some
   na hora: tudo vai para uma lixeira com a transcrição salva em JSON, onde dá para
-  reler, apagar de vez ou esvaziar depois.
+  reler, restaurar no app de origem, apagar de vez ou esvaziar depois.
 - 🔒 **Local e somente leitura**: não manda nada para a rede e não altera os dados
   dos apps, a não ser quando você exclui algo.
 - 💻 **Multiplataforma**: Linux, macOS e Windows, com interface gráfica e um modo de
@@ -168,6 +168,22 @@ No Windows o comando sai no formato do PowerShell (`cd '<projeto>'; claude --res
 O Antigravity não tem linha de comando para retomar uma conversa; nesse caso
 o app mostra um aviso em vez do comando.
 
+## Lista e teclado
+
+A lista vem agrupada por data da última atividade: **Hoje**, **Ontem**, **Últimos 7
+dias**, **Últimos 30 dias** e depois por mês. As setas `↑`/`↓` percorrem a lista e
+abrem cada conversa; com a busca em foco, `↓` entra na lista. No modo
+**Selecionar**, `Enter` marca ou desmarca a conversa atual.
+
+## Exportar
+
+O menu **Exportar**, no topo da conversa aberta, gera um Markdown com título, app,
+projeto, data, id e todas as mensagens:
+
+- **Copiar como Markdown** põe o texto na área de transferência;
+- **Salvar .md em Downloads** grava `chathist-<título>.md` na pasta Downloads do
+  sistema (ou na home, se ela não existir), sem sobrescrever arquivos.
+
 ## Ajuda
 
 O botão **?** no canto superior direito (ou `F1`) abre uma janela com as funções do
@@ -192,7 +208,9 @@ Todos os filtros se combinam:
 
 - **Busca**: casa título, projeto, id e o texto das conversas. O texto é lido em
   segundo plano ao abrir o app, então uma conversa pode demorar um instante para
-  entrar na busca. `Ctrl+F` (`⌘F` no macOS) foca o campo, `Esc` ou o **✕** limpam o texto.
+  entrar na busca. Ao abrir uma conversa, os trechos encontrados aparecem
+  destacados, a transcrição rola até o primeiro e o topo mostra quantas ocorrências
+  há. `Ctrl+F` (`⌘F` no macOS) foca o campo, `Esc` ou o **✕** limpam o texto.
 - **App**: os chips coloridos ligam e desligam cada app.
 - **Período**: *Tudo*, *Hoje*, *7 dias*, *30 dias* ou *Mais antigas*, pela data da
   última atividade da conversa.
@@ -205,10 +223,13 @@ Com qualquer filtro ativo aparece **Limpar filtros**, que volta tudo ao padrão.
 
 Nada é apagado de verdade:
 
-1. um JSON com metadados + transcrição vai para a lixeira (`<lixeira>/<app>/`, veja acima);
+1. um JSON com metadados, transcrição e o que for preciso para restaurar vai para a
+   lixeira (`<lixeira>/<app>/`, veja acima): o caminho original do arquivo
+   (Claude Code, Codex, Antigravity) e as linhas apagadas do banco (OpenCode,
+   Goose, índice do Antigravity);
 2. o arquivo/registro original é movido ou removido.
 
-Para recuperar, abra o JSON ou use a **Lixeira** do app. Para apagar de vez, use
+Para recuperar, use **Restaurar** na **Lixeira** do app. Para apagar de vez, use
 **Apagar de vez** ou **Esvaziar** na Lixeira.
 Feche o app original antes de excluir — com ele aberto a sessão pode continuar na UI.
 
@@ -227,8 +248,14 @@ no lado direito de cada linha da lista.
 
 O botão **Lixeira**, ao lado de **Selecionar**, abre as conversas excluídas com a
 transcrição salva, o app, o projeto e a data da exclusão. Clicar em uma delas mostra
-o texto; **Apagar de vez** remove só aquela, e **Esvaziar** remove todas de uma vez.
-As duas ações pedem confirmação. O caminho da pasta aparece no topo da Lixeira.
+o texto; **Restaurar** devolve a conversa ao app de origem, **Apagar de vez** remove
+só aquela, e **Esvaziar** remove todas de uma vez. Apagar e esvaziar pedem confirmação.
+
+A restauração reinsere as linhas no banco e move o arquivo de volta ao caminho
+original, e só tira a conversa da lixeira se tudo der certo. Ela recusa se já houver
+um arquivo no lugar ou se a conversa foi para a lixeira antes desta versão; nesses
+casos o JSON continua lá para recuperar à mão. Feche o app de origem antes de
+restaurar. O caminho da pasta aparece no topo da Lixeira.
 
 ## Estado
 

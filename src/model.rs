@@ -112,6 +112,67 @@ pub fn push_text(messages: &mut Vec<Message>, role: Role, text: &str) {
     });
 }
 
+/// Conversa em Markdown, pronta para colar num PR, issue ou nota.
+pub fn markdown(session: &Session, messages: &[Message]) -> String {
+    let mut out = format!("# {}\n\n", session.title_or_id().trim());
+    out.push_str(&format!("- **App:** {}\n", session.source.label()));
+    if !session.project.is_empty() {
+        out.push_str(&format!("- **Projeto:** `{}`\n", session.project));
+    }
+    out.push_str(&format!("- **Atualizada:** {}\n", session.updated_str()));
+    out.push_str(&format!("- **Id:** `{}`\n", session.id));
+    for message in messages {
+        if message.role == Role::Tool {
+            out.push_str(&format!("\n> ⚙ {}\n", message.text.replace('\n', "\n> ")));
+            continue;
+        }
+        let mut label = message.role.label().to_string();
+        if let Some(first) = label.get_mut(0..1) {
+            first.make_ascii_uppercase();
+        }
+        out.push_str(&format!("\n## {label}\n\n{}\n", message.text.trim_end()));
+    }
+    out
+}
+
+/// Rótulo do grupo da lista para uma data de atualização (ms), relativo a `now`.
+pub fn date_group(updated: i64, now: chrono::DateTime<chrono::Local>) -> String {
+    use chrono::Datelike;
+    let Some(when) = chrono::DateTime::from_timestamp_millis(updated) else {
+        return "Sem data".to_string();
+    };
+    let when = when.with_timezone(&chrono::Local);
+    let days = (now.date_naive() - when.date_naive()).num_days();
+    match days {
+        i64::MIN..=0 => "Hoje".to_string(),
+        1 => "Ontem".to_string(),
+        2..=6 => "Últimos 7 dias".to_string(),
+        7..=29 => "Últimos 30 dias".to_string(),
+        _ => {
+            const MONTHS: [&str; 12] = [
+                "Janeiro",
+                "Fevereiro",
+                "Março",
+                "Abril",
+                "Maio",
+                "Junho",
+                "Julho",
+                "Agosto",
+                "Setembro",
+                "Outubro",
+                "Novembro",
+                "Dezembro",
+            ];
+            let month = MONTHS[when.month0() as usize];
+            if when.year() == now.year() {
+                month.to_string()
+            } else {
+                format!("{month} de {}", when.year())
+            }
+        }
+    }
+}
+
 pub fn transcript(messages: &[Message]) -> String {
     let mut out = String::new();
     for message in messages {
@@ -269,6 +330,53 @@ fn same_path(a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn groups_by_relative_date() {
+        use chrono::TimeZone;
+        let now = chrono::Local
+            .with_ymd_and_hms(2026, 12, 5, 10, 0, 0)
+            .unwrap();
+        let at = |y, m, d| {
+            chrono::Local
+                .with_ymd_and_hms(y, m, d, 9, 0, 0)
+                .unwrap()
+                .timestamp_millis()
+        };
+        assert_eq!(date_group(at(2026, 12, 5), now), "Hoje");
+        assert_eq!(date_group(at(2026, 12, 4), now), "Ontem");
+        assert_eq!(date_group(at(2026, 12, 1), now), "Últimos 7 dias");
+        assert_eq!(date_group(at(2026, 11, 20), now), "Últimos 30 dias");
+        assert_eq!(date_group(at(2026, 9, 1), now), "Setembro");
+        assert_eq!(date_group(at(2025, 9, 1), now), "Setembro de 2025");
+    }
+
+    #[test]
+    fn markdown_has_header_and_roles() {
+        let s = session(Source::Claude, "/tmp/x");
+        let md = markdown(
+            &s,
+            &[
+                Message {
+                    role: Role::User,
+                    text: "oi".into(),
+                },
+                Message {
+                    role: Role::Tool,
+                    text: "ls\nfoo".into(),
+                },
+                Message {
+                    role: Role::Assistant,
+                    text: "olá".into(),
+                },
+            ],
+        );
+        assert!(md.starts_with("# abc-123\n"));
+        assert!(md.contains("- **Projeto:** `/tmp/x`"));
+        assert!(md.contains("## Você\n\noi"));
+        assert!(md.contains("> ⚙ ls\n> foo"));
+        assert!(md.contains("## Assistente\n\nolá"));
+    }
 
     fn session(source: Source, project: &str) -> Session {
         Session {
