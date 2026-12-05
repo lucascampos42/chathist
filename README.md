@@ -1,7 +1,30 @@
 # chathist
 
-Leitor de histórico de chats locais para **OpenCode**, **Claude Code**, **Codex**, **Goose** e **Antigravity**.
-Lista as sessões, mostra a transcrição e move sessões para uma lixeira recuperável.
+**Um só lugar para encontrar, reler e limpar suas conversas com agentes de código.**
+
+Quem usa mais de um assistente de IA no terminal ou no editor acaba com centenas de
+conversas espalhadas em pastas ocultas, cada app no seu formato: SQLite, JSONL,
+protobuf. Achar *aquela* sessão em que você resolveu um bug semana passada vira
+arqueologia. E apagar sessões velhas exige saber onde cada ferramenta guarda o quê.
+
+O **chathist** é um app de desktop nativo, leve e escrito em Rust, que lê o histórico
+local de **OpenCode**, **Claude Code**, **Codex**, **Goose** e **Antigravity** e junta
+tudo numa lista só, ordenada pela última atividade.
+
+### O que ele faz
+
+- 🔎 **Encontra rápido**: busca por título, projeto ou id, com filtro por app e por projeto.
+- 📖 **Mostra a conversa inteira**: lê a transcrição completa da sessão, inclusive
+  de bancos que o próprio app não deixa ler com facilidade, como o do Antigravity.
+- ↩️ **Retoma onde parou**: gera o comando que reabre a conversa no app de origem
+  (`claude --resume`, `codex resume`, `opencode --session`…), pronto para copiar.
+- 🗑️ **Limpa sem medo**: exclui uma conversa, várias ou um projeto inteiro. Nada some
+  na hora: tudo vai para uma lixeira com a transcrição salva em JSON, onde dá para
+  reler, apagar de vez ou esvaziar depois.
+- 🔒 **Local e somente leitura**: não manda nada para a rede e não altera os dados
+  dos apps, a não ser quando você exclui algo.
+- 💻 **Multiplataforma**: Linux, macOS e Windows, com interface gráfica e um modo de
+  linha de comando para scripts (`--list`, `--dump`).
 
 ## Requisitos
 
