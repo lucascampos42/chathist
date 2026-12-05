@@ -256,6 +256,7 @@ impl App {
                     };
                     if self.trash_selected.as_deref() == Some(entry.path.as_path()) {
                         self.trash_selected = None;
+                        self.trash_messages = None;
                     }
                     self.load_trash();
                 }
@@ -360,6 +361,7 @@ impl App {
                         format!("{failures} falha(s) ao apagar")
                     };
                     self.trash_selected = None;
+                    self.trash_messages = None;
                     self.load_trash();
                 }
             }

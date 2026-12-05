@@ -64,8 +64,8 @@ Os binários ainda não são assinados:
 O `SHA256SUMS` do release confere a integridade dos arquivos. A versão instalada aparece
 na ajuda (botão **?**).
 
-> Esta é uma versão **beta**: a leitura é segura, mas a exclusão mexe nos dados dos
-> outros apps. Mesmo com a lixeira, faça backup do que for importante.
+> A leitura é segura, mas a exclusão mexe nos dados dos outros apps. Mesmo com a
+> lixeira, faça backup do que for importante.
 
 ## Requisitos (para compilar)
 
@@ -93,11 +93,11 @@ Depois é só rodar `chathist`.
 
 Atualize `version` no `Cargo.toml`, faça commit e crie a tag. O workflow `release.yml`
 compila Linux, Windows e macOS e publica o release com os arquivos e o `SHA256SUMS`.
-Tags com hífen (`-beta.1`) viram *pre-release*.
+Tags com hífen (ex. `v0.3.0-beta.1`) viram *pre-release*.
 
 ```sh
-git tag v0.1.0-beta.1
-git push origin v0.1.0-beta.1
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 ### Desenvolvimento

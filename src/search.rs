@@ -1,6 +1,8 @@
 //! Casamento da busca com metadados e transcrição.
 
-use crate::model::{Message, Role, Session};
+#[cfg(test)]
+use crate::model::Session;
+use crate::model::{Message, Role};
 
 /// Letra sem acento: `ç` → `c`, `ã` → `a`. Cobre o Latin-1 e o Latin
 /// Extended-A, o que basta para português, espanhol, francês e afins.
@@ -33,7 +35,8 @@ pub(crate) fn fold(text: &str) -> String {
 }
 
 /// Título, projeto, id ou o texto da conversa (`needle` e `text` já passados
-/// por [`fold`]).
+/// por [`fold`]). A lista usa os metadados pré-calculados; fica para os testes.
+#[cfg(test)]
 pub(crate) fn matches_query(session: &Session, needle: &str, text: Option<&String>) -> bool {
     fold(&session.title).contains(needle)
         || fold(&session.project).contains(needle)

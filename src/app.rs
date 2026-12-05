@@ -1,7 +1,8 @@
 //! Estado do app e a lógica que não desenha nada.
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -10,7 +11,6 @@ use egui::Ui;
 
 use crate::filters::*;
 use crate::model::{self, Message, Role, Session, Source};
-use crate::search::*;
 use crate::sources::{self, TrashEntry};
 use crate::{settings, theme};
 
@@ -40,6 +40,19 @@ pub(crate) struct App {
     pub(crate) enabled: Vec<Source>,
     pub(crate) selected: Option<String>,
     pub(crate) detail: Option<Detail>,
+    /// Conversa cuja transcrição está sendo lida fora da thread da UI.
+    pub(crate) detail_pending: Option<(String, Arc<Mutex<Option<Detail>>>)>,
+    /// Índices de `sessions` que passam nos filtros, recalculados só quando
+    /// algum filtro ou o índice de busca muda.
+    pub(crate) visible: Vec<usize>,
+    visible_fp: Option<u64>,
+    /// Metadados já normalizados para a busca, paralelos a `sessions`.
+    search_keys: Vec<String>,
+    /// Títulos normalizados, para ordenar por nome sem realocar a cada quadro.
+    name_keys: Vec<String>,
+    pub(crate) projects_cache: Vec<(String, String)>,
+    source_counts: HashMap<Source, usize>,
+    project_sizes: HashMap<String, usize>,
     pub(crate) hovered: Option<String>,
     pub(crate) selecting: bool,
     pub(crate) checked: BTreeSet<String>,
@@ -48,6 +61,8 @@ pub(crate) struct App {
     pub(crate) trash: bool,
     pub(crate) trash_entries: Vec<TrashEntry>,
     pub(crate) trash_selected: Option<std::path::PathBuf>,
+    /// Transcrição da entrada aberta na lixeira, lida só quando ela é aberta.
+    pub(crate) trash_messages: Option<(std::path::PathBuf, Vec<Message>)>,
     pub(crate) purge: Option<std::path::PathBuf>,
     pub(crate) empty_trash: bool,
     pub(crate) help: bool,
@@ -63,6 +78,10 @@ pub(crate) struct App {
     pub(crate) sort: SortBy,
     /// Reloads incrementam isto; um índice antigo não sobrescreve o novo.
     pub(crate) index_epoch: Arc<AtomicU64>,
+    /// Sobe a cada conversa publicada no índice, para refazer a lista.
+    pub(crate) index_version: Arc<AtomicU64>,
+    /// O índice passou do teto global e parte do texto ficou de fora.
+    pub(crate) index_capped: Arc<AtomicBool>,
     /// Impressão digital da lista já indexada, para não reler tudo ao atualizar.
     pub(crate) indexed: Option<u64>,
     pub(crate) saved: settings::Settings,
@@ -92,6 +111,14 @@ impl App {
             enabled,
             selected: None,
             detail: None,
+            detail_pending: None,
+            visible: Vec::new(),
+            visible_fp: None,
+            search_keys: Vec::new(),
+            name_keys: Vec::new(),
+            projects_cache: Vec::new(),
+            source_counts: HashMap::new(),
+            project_sizes: HashMap::new(),
             hovered: None,
             selecting: false,
             checked: BTreeSet::new(),
@@ -100,6 +127,7 @@ impl App {
             trash: false,
             trash_entries: Vec::new(),
             trash_selected: None,
+            trash_messages: None,
             purge: None,
             empty_trash: false,
             help: false,
@@ -113,6 +141,8 @@ impl App {
             sort: SortBy::from_key(&settings.sort),
             list_width: settings.list_width.unwrap_or(428.0),
             index_epoch: Arc::new(AtomicU64::new(0)),
+            index_version: Arc::new(AtomicU64::new(0)),
+            index_capped: Arc::new(AtomicBool::new(false)),
             indexed: None,
             update: if settings.check_updates {
                 crate::update::spawn(cc.egui_ctx.clone())
@@ -136,6 +166,7 @@ impl App {
         {
             self.selected = None;
             self.detail = None;
+            self.detail_pending = None;
         }
 
         if let Some(project) = &self.project_filter
@@ -147,6 +178,32 @@ impl App {
         let sessions = &self.sessions;
         self.checked
             .retain(|key| sessions.iter().any(|s| &s.key() == key));
+
+        self.source_counts.clear();
+        self.project_sizes.clear();
+        for session in &self.sessions {
+            *self.source_counts.entry(session.source).or_default() += 1;
+            if !session.project.trim().is_empty() {
+                *self
+                    .project_sizes
+                    .entry(session.project.clone())
+                    .or_default() += 1;
+            }
+        }
+
+        // Índices paralelos a `sessions`, usados pela lista a cada quadro.
+        self.search_keys = self
+            .sessions
+            .iter()
+            .map(|s| crate::search::fold(&format!("{}\n{}\n{}", s.title, s.project, s.id)))
+            .collect();
+        self.name_keys = self
+            .sessions
+            .iter()
+            .map(|s| crate::search::fold(s.title_or_id()))
+            .collect();
+        self.projects_cache = self.projects();
+        self.visible_fp = None;
 
         self.start_index();
     }
@@ -171,10 +228,25 @@ impl App {
         let index = self.index.clone();
         let epochs = self.index_epoch.clone();
         let counts = self.counts.clone();
+        let versions = self.index_version.clone();
+        let capped = self.index_capped.clone();
         let sessions = self.sessions.clone();
         let ctx = self.ctx.clone();
 
+        // Só sai do índice o que não existe mais; o resto continua buscável
+        // enquanto a releitura substitui conversa a conversa.
+        if let Ok(mut guard) = index.lock() {
+            let alive: std::collections::HashSet<String> =
+                self.sessions.iter().map(Session::key).collect();
+            guard.retain(|key, _| alive.contains(key));
+        }
+        self.index_capped.store(false, Ordering::Relaxed);
+        self.index_version.fetch_add(1, Ordering::Relaxed);
+
         std::thread::spawn(move || {
+            // Teto global (não só por conversa): evita centenas de MB em RAM.
+            const BUDGET: usize = 64 << 20;
+            let mut used = 0usize;
             for session in sessions {
                 let messages = sources::detail(&session).unwrap_or_default();
                 let count = messages.iter().filter(|m| m.role != Role::Tool).count();
@@ -187,14 +259,25 @@ impl App {
                 if epochs.load(Ordering::Relaxed) != epoch {
                     return;
                 }
+                let folded = crate::search::fold(&text);
                 // Publica cada conversa assim que lê, para a busca funcionar
                 // mesmo quando uma fonte lenta ainda está sendo lida.
-                if let Ok(mut guard) = index.lock() {
-                    guard.insert(session.key(), crate::search::fold(&text));
+                if used.saturating_add(folded.len()) <= BUDGET {
+                    used += folded.len();
+                    if let Ok(mut guard) = index.lock() {
+                        guard.insert(session.key(), folded);
+                    }
+                } else {
+                    // Fora do teto: tira a versão antiga para o total não passar dele.
+                    if let Ok(mut guard) = index.lock() {
+                        guard.remove(&session.key());
+                    }
+                    capped.store(true, Ordering::Relaxed);
                 }
                 if let Ok(mut guard) = counts.lock() {
                     guard.insert(session.key(), count);
                 }
+                versions.fetch_add(1, Ordering::Relaxed);
                 ctx.request_repaint();
             }
         });
@@ -257,6 +340,7 @@ impl App {
                     entry.source.label()
                 );
                 self.trash_selected = None;
+                self.trash_messages = None;
                 self.load_trash();
                 self.reload();
             }
@@ -270,32 +354,80 @@ impl App {
             && !self.trash_entries.iter().any(|entry| &entry.path == path)
         {
             self.trash_selected = None;
+            self.trash_messages = None;
         }
     }
 
+    /// Lê a conversa selecionada numa thread. O painel mostra "Carregando…"
+    /// enquanto isso; o quadro não fica preso lendo SQLite ou JSON gigante.
     pub(crate) fn ensure_detail(&mut self) {
         let Some(key) = self.selected.clone() else {
             self.detail = None;
+            self.detail_pending = None;
             return;
         };
         if self.detail.as_ref().is_some_and(|d| d.key == key) {
             return;
         }
+        if let Some((pending, slot)) = &self.detail_pending
+            && *pending == key
+        {
+            let loaded = slot.lock().ok().and_then(|mut slot| slot.take());
+            if let Some(detail) = loaded {
+                if detail.key == key {
+                    self.detail = Some(detail);
+                }
+                self.detail_pending = None;
+            }
+            return;
+        }
         let Some(session) = self.sessions.iter().find(|s| s.key() == key).cloned() else {
             return;
         };
-        let messages = sources::detail(&session).unwrap_or_else(|err| {
-            vec![Message {
-                role: Role::System,
-                text: format!("Erro ao carregar: {err:#}"),
-            }]
+        let slot = Arc::new(Mutex::new(None));
+        self.detail_pending = Some((key.clone(), slot.clone()));
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let messages = sources::detail(&session).unwrap_or_else(|err| {
+                vec![Message {
+                    role: Role::System,
+                    text: format!("Erro ao carregar: {err:#}"),
+                }]
+            });
+            if let Ok(mut slot) = slot.lock() {
+                *slot = Some(Detail { key, messages });
+            }
+            ctx.request_repaint();
         });
-        self.detail = Some(Detail { key, messages });
+    }
+
+    /// Recalcula a lista só quando um filtro ou o índice mudou. Roda uma vez
+    /// por quadro, no máximo, e o resto do quadro reusa `visible`.
+    pub(crate) fn refresh_visible(&mut self) {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.filter.hash(&mut hasher);
+        self.enabled.hash(&mut hasher);
+        self.project_filter.hash(&mut hasher);
+        self.period.key().hash(&mut hasher);
+        // Períodos são relativos a hoje: a lista vence à meia-noite.
+        chrono::Local::now().date_naive().hash(&mut hasher);
+        self.sort.key().hash(&mut hasher);
+        // O texto indexado só muda a lista quando há busca (ou ordenação por
+        // tamanho); na indexação inicial não vale refazer a lista a cada conversa.
+        if !self.filter.trim().is_empty() || self.sort == SortBy::Longest {
+            self.index_version.load(Ordering::Relaxed).hash(&mut hasher);
+        }
+        let fingerprint = Hasher::finish(&hasher);
+        if self.visible_fp != Some(fingerprint) {
+            self.visible = self.filtered();
+            self.visible_fp = Some(fingerprint);
+        }
     }
 
     pub(crate) fn select(&mut self, session: &Session) {
         self.selected = Some(session.key());
         self.detail = None;
+        self.detail_pending = None;
         self.status.clear();
         self.scroll_match = !self.filter.trim().is_empty();
     }
@@ -315,9 +447,15 @@ impl App {
                     .is_none_or(|project| &s.project == project)
             })
             .filter(|(_, s)| self.period.contains(s.updated, now))
-            .filter(|(_, s)| {
+            .filter(|(i, s)| {
                 needle.is_empty()
-                    || matches_query(s, &needle, index.as_ref().and_then(|map| map.get(&s.key())))
+                    || self
+                        .search_keys
+                        .get(*i)
+                        .is_some_and(|meta| meta.contains(&needle))
+                    || index
+                        .as_ref()
+                        .is_some_and(|map| map.get(&s.key()).is_some_and(|t| t.contains(&needle)))
             })
             .map(|(i, _)| i)
             .collect::<Vec<_>>();
@@ -337,10 +475,25 @@ impl App {
             SortBy::Recent => {}
             SortBy::Oldest => list.reverse(),
             SortBy::Name => {
-                list.sort_by_cached_key(|&i| self.sessions[i].title_or_id().to_lowercase());
+                list.sort_by(|&a, &b| {
+                    self.name_keys
+                        .get(a)
+                        .map(String::as_str)
+                        .unwrap_or_default()
+                        .cmp(
+                            self.name_keys
+                                .get(b)
+                                .map(String::as_str)
+                                .unwrap_or_default(),
+                        )
+                });
             }
             SortBy::Longest => list.sort_by_key(|&i| std::cmp::Reverse(count(i))),
         }
+    }
+
+    pub(crate) fn index_is_capped(&self) -> bool {
+        self.index_capped.load(Ordering::Relaxed) && !self.filter.trim().is_empty()
     }
 
     pub(crate) fn message_count(&self, session: &Session) -> Option<usize> {
@@ -388,7 +541,7 @@ impl App {
             return;
         }
 
-        let list = self.filtered();
+        let list = self.visible.clone();
         if list.is_empty() {
             return;
         }
@@ -411,13 +564,21 @@ impl App {
         }
     }
 
+    pub(crate) fn source_count(&self, source: Source) -> usize {
+        self.source_counts.get(&source).copied().unwrap_or(0)
+    }
+
+    pub(crate) fn project_size(&self, project: &str) -> usize {
+        self.project_sizes.get(project).copied().unwrap_or(0)
+    }
+
     pub(crate) fn has_filters(&self) -> bool {
         !self.filter.trim().is_empty()
             || self.project_filter.is_some()
             || self.period != Period::Any
             || Source::ALL
                 .iter()
-                .any(|s| !self.enabled.contains(s) && self.sessions.iter().any(|x| x.source == *s))
+                .any(|s| !self.enabled.contains(s) && self.source_count(*s) > 0)
     }
 
     pub(crate) fn clear_filters(&mut self) {
@@ -447,7 +608,7 @@ impl App {
     }
 
     pub(crate) fn check_all_visible(&mut self) {
-        for index in self.filtered() {
+        for index in self.visible.clone() {
             self.checked.insert(self.sessions[index].key());
         }
     }
@@ -467,6 +628,7 @@ impl App {
         };
         self.selected = None;
         self.detail = None;
+        self.detail_pending = None;
         self.reload();
     }
 
@@ -495,6 +657,7 @@ impl App {
         };
         self.selected = None;
         self.detail = None;
+        self.detail_pending = None;
         self.exit_selecting();
         self.reload();
     }
@@ -502,6 +665,7 @@ impl App {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        self.refresh_visible();
         self.ensure_detail();
         self.persist_settings();
         let ctx = ui.ctx().clone();
@@ -550,6 +714,7 @@ impl eframe::App for App {
         if escape && !self.selecting && self.trash {
             self.trash = false;
             self.trash_selected = None;
+            self.trash_messages = None;
         }
 
         if !self.help

@@ -2,6 +2,17 @@ use std::fmt;
 
 use chrono::Datelike;
 
+/// A home do usuário não muda durante a execução; resolver uma vez evita
+/// consultar `BaseDirs` a cada linha da lista.
+fn home_dir() -> &'static str {
+    static HOME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    HOME.get_or_init(|| {
+        directories::BaseDirs::new()
+            .map(|b| b.home_dir().to_string_lossy().into_owned())
+            .unwrap_or_default()
+    })
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Source {
     OpenCode,
@@ -296,9 +307,7 @@ impl Session {
     pub fn project_label(path: &str) -> String {
         let is_sep = |c: char| c == '/' || c == '\\';
         let trimmed = path.trim_end_matches(is_sep);
-        let home = directories::BaseDirs::new()
-            .map(|b| b.home_dir().to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let home = home_dir();
         let home = home.trim_end_matches(is_sep);
         if !home.is_empty() && same_path(trimmed, home) {
             return "~".to_string();

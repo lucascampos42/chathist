@@ -16,7 +16,8 @@ const DARK: Palette = Palette {
     hairline: Color32::from_rgb(0x22, 0x27, 0x30),
     text: Color32::from_rgb(0xec, 0xee, 0xf2),
     dim: Color32::from_rgb(0x9c, 0xa3, 0xaf),
-    faint: Color32::from_rgb(0x6b, 0x72, 0x80),
+    // ≥ 5:1 sobre `panel` e `bg`: o texto pequeno precisa passar no AA.
+    faint: Color32::from_rgb(0x82, 0x8a, 0x98),
     accent: Color32::from_rgb(0x8b, 0x8f, 0xfb),
     accent_soft: Color32::from_rgba_premultiplied(0x19, 0x1a, 0x2d, 0x2e),
     danger: Color32::from_rgb(0xf0, 0x71, 0x6a),
@@ -30,7 +31,7 @@ const LIGHT: Palette = Palette {
     hairline: Color32::from_rgb(0xd9, 0xdb, 0xe2),
     text: Color32::from_rgb(0x19, 0x1b, 0x22),
     dim: Color32::from_rgb(0x4e, 0x55, 0x61),
-    faint: Color32::from_rgb(0x6f, 0x76, 0x82),
+    faint: Color32::from_rgb(0x5f, 0x66, 0x73),
     accent: Color32::from_rgb(0x5a, 0x5e, 0xd6),
     accent_soft: Color32::from_rgba_premultiplied(0x09, 0x09, 0x16, 0x1a),
     danger: Color32::from_rgb(0xc1, 0x40, 0x3a),

@@ -79,7 +79,7 @@ impl App {
                     } else {
                         format!(
                             "{} de {} conversas",
-                            self.filtered().len(),
+                            self.visible.len(),
                             self.sessions.len()
                         )
                     };
@@ -88,6 +88,21 @@ impl App {
                             .font(theme::mono(11.5))
                             .color(theme::faint()),
                     );
+                    if self.index_is_capped() {
+                        ui.add_space(10.0);
+                        ui.add(
+                            Label::new(
+                                RichText::new("busca no texto parcial")
+                                    .font(theme::ui(11.5))
+                                    .color(theme::faint()),
+                            )
+                            .sense(Sense::hover()),
+                        )
+                        .on_hover_text(
+                            "O índice passou de 64 MiB; conversas muito antigas podem não ser \
+                             encontradas pelo conteúdo. A busca por título e projeto continua.",
+                        );
+                    }
                     if !self.status.is_empty() {
                         ui.add_space(12.0);
                         ui.label(
@@ -173,7 +188,7 @@ pub(crate) fn brand_mark(ui: &mut Ui, side: f32) {
 
 /// Letreiro "Chathist" como no banner: "Chat" na cor do texto e "hist" na cor
 /// de destaque.
-/// Versão do Cargo.toml, ex.: "v0.1.0-beta.1".
+/// Versão do Cargo.toml, ex.: "v0.2.0".
 pub(crate) const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 
 pub(crate) fn wordmark(ui: &mut Ui, size: f32) -> Response {
@@ -234,6 +249,9 @@ pub(crate) fn theme_switch(ui: &mut Ui, preference: &mut egui::ThemePreference) 
             .on_hover_text(hint)
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         let active = *preference == value;
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::RadioButton, true, active, hint)
+        });
         let color = if active {
             theme::accent()
         } else if response.hovered() {
@@ -252,6 +270,14 @@ pub(crate) fn theme_switch(ui: &mut Ui, preference: &mut egui::ThemePreference) 
             theme::raised()
         };
         theme_icon(ui.painter(), rect.center(), value, color, behind);
+        if response.has_focus() {
+            ui.painter().rect_stroke(
+                rect.shrink(1.0),
+                7.0,
+                Stroke::new(1.5, theme::accent()),
+                StrokeKind::Inside,
+            );
+        }
         if response.clicked() && !active {
             *preference = value;
             changed = true;

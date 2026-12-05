@@ -22,7 +22,21 @@ pub struct TrashEntry {
     pub title: String,
     pub project: String,
     pub trashed_at: String,
-    pub transcript: String,
+}
+
+/// Só os campos da listagem: a transcrição não é desserializada aqui, para a
+/// lixeira não manter na RAM o texto de todas as conversas.
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
+struct SnapshotMeta {
+    id: String,
+    title: String,
+    project: String,
+    trashed_at: String,
+}
+
+fn snapshot_meta(raw: &str) -> Option<SnapshotMeta> {
+    serde_json::from_str(raw).ok()
 }
 
 impl TrashEntry {
@@ -69,23 +83,15 @@ pub fn trash_entries() -> Vec<TrashEntry> {
             let Ok(raw) = std::fs::read_to_string(&path) else {
                 continue;
             };
-            let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            let Some(meta) = snapshot_meta(&raw) else {
                 continue;
-            };
-            let text = |name: &str| {
-                value
-                    .get(name)
-                    .and_then(|v| v.as_str())
-                    .unwrap_or_default()
-                    .to_string()
             };
             out.push(TrashEntry {
                 source,
-                id: text("id"),
-                title: text("title"),
-                project: text("project"),
-                trashed_at: text("trashed_at"),
-                transcript: text("transcript"),
+                id: meta.id,
+                title: meta.title,
+                project: meta.project,
+                trashed_at: meta.trashed_at,
                 path,
             });
         }
@@ -93,6 +99,17 @@ pub fn trash_entries() -> Vec<TrashEntry> {
 
     out.sort_by(|a, b| b.trashed_at.cmp(&a.trashed_at));
     out
+}
+
+/// Texto salvo no snapshot; lido só quando a entrada é aberta.
+pub fn trash_transcript(path: &std::path::Path) -> Result<String> {
+    let raw = std::fs::read_to_string(path).with_context(|| format!("ler {}", path.display()))?;
+    let value: serde_json::Value = serde_json::from_str(&raw)?;
+    Ok(value
+        .get("transcript")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string())
 }
 
 /// Removes the snapshot and any raw file kept next to it. Irreversible.
@@ -413,7 +430,6 @@ mod restore_tests {
             title: String::new(),
             project: String::new(),
             trashed_at: String::new(),
-            transcript: String::new(),
         };
         restore(&entry).unwrap();
         assert!(original.exists());
@@ -439,7 +455,6 @@ mod restore_tests {
             title: String::new(),
             project: String::new(),
             trashed_at: String::new(),
-            transcript: String::new(),
         };
         for kept in ["../x.jsonl", "/etc/passwd", "a/b.jsonl", ".."] {
             std::fs::write(
@@ -452,6 +467,26 @@ mod restore_tests {
             .unwrap();
             assert!(restore(&entry).is_err(), "aceitou {kept}");
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn reads_metadata_without_loading_transcript_first() {
+        let dir = std::env::temp_dir().join(format!("chathist-meta-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("m.json");
+        std::fs::write(
+            &path,
+            serde_json::json!({
+                "id": "abc", "title": "Título", "project": "/p", "trashed_at": "2026",
+                "transcript": "## USER\nsegredo",
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let meta = snapshot_meta(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!((meta.id.as_str(), meta.title.as_str()), ("abc", "Título"));
+        assert_eq!(trash_transcript(&path).unwrap(), "## USER\nsegredo");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

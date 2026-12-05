@@ -12,6 +12,11 @@ use crate::model::{self, Session, Source};
 use crate::theme;
 use crate::ui::widgets::*;
 
+/// Altura de uma linha de conversa, margens incluídas. A virtualização usa
+/// este valor para pular linhas fora da tela.
+const ROW_HEIGHT: f32 = 56.0;
+const ROW_CONTENT_HEIGHT: f32 = 42.0;
+
 impl App {
     /// Busca com lupa, botão de limpar, `Ctrl+F` para focar e `Esc` para limpar.
     pub(crate) fn search_field(&mut self, ui: &mut Ui) {
@@ -157,7 +162,7 @@ impl App {
                             );
                             ui.add_space(5.0);
                             ui.label(
-                                RichText::new(format!("{}", self.filtered().len()))
+                                RichText::new(format!("{}", self.visible.len()))
                                     .font(theme::mono(11.0))
                                     .color(theme::faint()),
                             );
@@ -293,8 +298,7 @@ impl App {
                         ui.add_space(10.0);
                         ui.horizontal_wrapped(|ui| {
                             for source in Source::ALL {
-                                let count =
-                                    self.sessions.iter().filter(|s| s.source == source).count();
+                                let count = self.source_count(source);
                                 if count == 0 {
                                     continue;
                                 }
@@ -326,7 +330,7 @@ impl App {
                         });
 
                         ui.add_space(10.0);
-                        let projects = self.projects();
+                        let projects = self.projects_cache.clone();
                         ui.horizontal(|ui| {
                             ui.label(
                                 RichText::new("projeto")
@@ -373,18 +377,20 @@ impl App {
                                     }
                                 });
                             if let Some(project) = self.project_filter.clone() {
-                                let keys: Vec<String> = self
-                                    .sessions
-                                    .iter()
-                                    .filter(|s| s.project == project)
-                                    .map(|s| s.key())
-                                    .collect();
                                 let trash = trash_button(ui).on_hover_text(format!(
                                     "Mover as {} conversas deste projeto para a lixeira",
-                                    keys.len()
+                                    self.project_size(&project)
                                 ));
-                                if trash.clicked() && !keys.is_empty() {
-                                    self.confirm = Some(Confirm::Many(keys));
+                                if trash.clicked() {
+                                    let keys: Vec<String> = self
+                                        .sessions
+                                        .iter()
+                                        .filter(|s| s.project == project)
+                                        .map(|s| s.key())
+                                        .collect();
+                                    if !keys.is_empty() {
+                                        self.confirm = Some(Confirm::Many(keys));
+                                    }
                                 }
                             }
                         });
@@ -419,8 +425,7 @@ impl App {
                     Stroke::new(1.0, theme::hairline()),
                 );
 
-                let filtered = self.filtered();
-                if filtered.is_empty() {
+                if self.visible.is_empty() {
                     ui.add_space(40.0);
                     ui.vertical_centered(|ui| {
                         ui.label(
@@ -438,20 +443,45 @@ impl App {
                     return;
                 }
 
+                let visible = std::mem::take(&mut self.visible);
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         let now = chrono::Local::now();
+                        let clip = ui.clip_rect();
                         let mut group = String::new();
-                        for index in filtered {
+                        let mut measured: Option<f32> = None;
+                        let mut first = true;
+                        for &index in &visible {
                             let session = &self.sessions[index];
                             let label = model::date_group(session.updated, now);
                             if self.sort.by_date() && label != group {
                                 group_header(ui, &label, group.is_empty());
                                 group = label;
                             }
+                            let height = measured.unwrap_or(ROW_HEIGHT);
+                            let top = ui.cursor().top();
+                            let selected = self.selected.as_deref() == Some(session.key().as_str());
+                            if selected && self.scroll_list {
+                                ui.scroll_to_rect(
+                                    egui::Rect::from_min_size(
+                                        egui::pos2(ui.max_rect().left(), top),
+                                        egui::vec2(ui.max_rect().width(), height),
+                                    ),
+                                    Some(Align::Center),
+                                );
+                                self.scroll_list = false;
+                            }
+                            // A primeira linha é sempre desenhada para medir a
+                            // altura real; as demais fora da tela só avançam o
+                            // cursor, sem construir widgets.
+                            let on_screen =
+                                top + height >= clip.top() - 40.0 && top <= clip.bottom() + 40.0;
+                            if !first && !on_screen {
+                                ui.allocate_space(egui::vec2(0.0, height));
+                                continue;
+                            }
                             let key = session.key();
-                            let selected = self.selected.as_deref() == Some(key.as_str());
                             let hovered = self.hovered.as_deref() == Some(key.as_str());
                             let check = self.selecting.then(|| self.checked.contains(&key));
                             let (response, action) = session_row(
@@ -462,10 +492,10 @@ impl App {
                                 check,
                                 &row_meta(session, self.message_count(session)),
                             );
-                            if selected && self.scroll_list {
-                                response.scroll_to_me(None);
-                                self.scroll_list = false;
+                            if measured.is_none() {
+                                measured = Some(response.rect.height());
                             }
+                            first = false;
                             match action {
                                 RowAction::Open => {
                                     if self.selecting {
@@ -482,6 +512,7 @@ impl App {
                             }
                         }
                     });
+                self.visible = visible;
 
                 let rect = ui.max_rect();
                 ui.painter().vline(
@@ -523,6 +554,8 @@ pub(crate) fn session_row(
         Color32::TRANSPARENT
     };
     let mut trash_rect: Option<egui::Rect> = None;
+    let mut toggled = false;
+    let mut trash_clicked = false;
 
     let response = Frame::new()
         .fill(fill)
@@ -534,10 +567,14 @@ pub(crate) fn session_row(
         })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            // Espaçamento fixo: a altura da linha tem que bater com ROW_HEIGHT.
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.set_min_height(ROW_CONTENT_HEIGHT);
             let mut trash_button = |ui: &mut Ui| {
-                let (rect, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::hover());
-                let over = ui.rect_contains_pointer(rect);
-                if over {
+                let (rect, response) =
+                    ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::click());
+                let over = response.hovered();
+                if over || response.has_focus() {
                     ui.painter().rect_filled(rect, 5.0, theme::hover());
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
@@ -553,10 +590,18 @@ pub(crate) fn session_row(
                 };
                 trash_glyph(ui, rect, color);
                 trash_rect = Some(rect);
+                if response.clicked() {
+                    trash_clicked = true;
+                }
+                response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Button, true, "Mover para a lixeira")
+                });
             };
             ui.horizontal(|ui| {
-                if let Some(checked) = check {
-                    checkbox(ui, checked);
+                if let Some(checked) = check
+                    && checkbox(ui, checked).clicked()
+                {
+                    toggled = true;
                 }
                 let reserve = if check.is_none() { 28.0 } else { 0.0 };
                 let width = (ui.available_width() - reserve).max(60.0);
@@ -580,7 +625,6 @@ pub(crate) fn session_row(
                     });
                 }
             });
-            ui.add_space(2.0);
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(7.0, 7.0), Sense::hover());
                 ui.painter()
@@ -642,8 +686,14 @@ pub(crate) fn session_row(
         session.source.label(),
         session.updated_str()
     ));
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, session.title_or_id()));
 
-    let action = if response.clicked() {
+    let action = if toggled {
+        RowAction::Open
+    } else if trash_clicked {
+        RowAction::Trash
+    } else if response.clicked() {
         match trash_rect {
             Some(rect)
                 if response
@@ -734,4 +784,32 @@ pub(crate) fn period_chip(ui: &mut Ui, label: &str, active: bool) -> Response {
             .corner_radius(20)
             .min_size(egui::vec2(0.0, 25.0)),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn row_height_matches_the_virtualized_constant() {
+        let session = Session {
+            source: Source::OpenCode,
+            id: "abc".to_string(),
+            title: "Uma conversa".to_string(),
+            project: "/home/eu/dev/chathist".to_string(),
+            updated: 0,
+            preview: String::new(),
+            model: "gpt".to_string(),
+        };
+        egui::__run_test_ui(|ui| {
+            for (check, meta) in [
+                (None, ""),
+                (Some(false), "12 msgs · gpt"),
+                (Some(true), "1 msg"),
+            ] {
+                let (response, _) = session_row(ui, &session, false, false, check, meta);
+                assert_eq!(response.rect.height(), ROW_HEIGHT);
+            }
+        });
+    }
 }

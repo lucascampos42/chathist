@@ -52,11 +52,14 @@ pub(crate) fn keycap(ui: &mut Ui, key: &str) {
 
 pub(crate) fn trash_button(ui: &mut Ui) -> Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(30.0, 24.0), Sense::click());
-    if response.hovered() {
+    if response.hovered() || response.has_focus() {
         ui.painter().rect_filled(rect, 6.0, theme::hover());
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     trash_glyph(ui, rect, theme::danger());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, true, "Mover para a lixeira")
+    });
     response
 }
 
@@ -112,8 +115,19 @@ pub(crate) fn trash_glyph(ui: &Ui, rect: egui::Rect, color: Color32) {
     }
 }
 
-pub(crate) fn checkbox(ui: &mut Ui, checked: bool) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
+pub(crate) fn checkbox(ui: &mut Ui, checked: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::CheckBox, true, checked, "Selecionar conversa")
+    });
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect.expand(2.0),
+            4.0,
+            Stroke::new(1.5, theme::accent()),
+            StrokeKind::Outside,
+        );
+    }
     let stroke_color = if checked {
         theme::accent()
     } else {
@@ -141,11 +155,17 @@ pub(crate) fn checkbox(ui: &mut Ui, checked: bool) {
             Stroke::new(1.6, theme::bg()),
         ));
     }
+    response
 }
 
 /// Onda curta no ponto do clique, em qualquer elemento clicável (os que mostram
 /// a mãozinha). Desenhada por cima de tudo, some em ~0,35 s.
 pub(crate) fn click_ripple(ctx: &egui::Context) {
+    // shortcut: o egui não expõe "reduced motion" do sistema; respeita a
+    // animação global zerada (quem desliga animações no app também desliga a onda).
+    if ctx.global_style().animation_time <= 0.0 {
+        return;
+    }
     const DURATION: f64 = 0.35;
     let id = egui::Id::unique("click-ripple");
     let now = ctx.input(|i| i.time);

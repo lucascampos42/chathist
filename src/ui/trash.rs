@@ -125,9 +125,11 @@ impl App {
         if back {
             self.trash = false;
             self.trash_selected = None;
+            self.trash_messages = None;
         }
         if let Some(path) = open {
             self.trash_selected = Some(path);
+            self.trash_messages = None;
         }
     }
 
@@ -157,6 +159,21 @@ impl App {
             );
             return;
         };
+
+        // Lê e converte a transcrição uma vez, ao abrir a entrada.
+        if self
+            .trash_messages
+            .as_ref()
+            .is_none_or(|(path, _)| path != &entry.path)
+        {
+            let text = sources::trash_transcript(&entry.path).unwrap_or_default();
+            self.trash_messages = Some((entry.path.clone(), transcript_messages(&text)));
+        }
+        let messages = self
+            .trash_messages
+            .take()
+            .map(|(_, messages)| messages)
+            .unwrap_or_default();
 
         Frame::new()
             .inner_margin(Margin {
@@ -292,11 +309,13 @@ impl App {
                     ui.vertical(|ui| {
                         ui.set_max_width(max_width);
                         ui.add_space(18.0);
-                        transcript_ui(ui, &transcript_messages(&entry.transcript), "", &mut false);
+                        transcript_ui(ui, &messages, "", &mut false);
                         ui.add_space(48.0);
                     });
                 });
             });
+
+        self.trash_messages = Some((entry.path.clone(), messages));
     }
 }
 

@@ -11,7 +11,7 @@ body:
   - type: input
     attributes:
       label: Versão
-      description: Aparece na ajuda (botão ?), ex. v0.1.0-beta.1
+      description: Aparece na ajuda (botão ?), ex. v0.2.0
   - type: dropdown
     attributes:
       label: Sistema

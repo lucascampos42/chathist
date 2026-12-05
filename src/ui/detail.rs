@@ -217,6 +217,7 @@ impl App {
 
         if reload_detail {
             self.detail = None;
+            self.detail_pending = None;
         }
         if let Some(status) = export_status {
             self.status = status;
