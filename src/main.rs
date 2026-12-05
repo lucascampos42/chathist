@@ -104,7 +104,6 @@ struct App {
     checked: BTreeSet<String>,
     status: String,
     confirm: Option<Confirm>,
-    frames: u32,
 }
 
 impl App {
@@ -122,19 +121,8 @@ impl App {
             checked: BTreeSet::new(),
             status: String::new(),
             confirm: None,
-            frames: 0,
         };
         app.reload();
-        if let Ok(want) = std::env::var("CHATHIST_PRESELECT") {
-            if let Some(session) = app
-                .sessions
-                .iter()
-                .find(|s| s.source.key() == want)
-                .cloned()
-            {
-                app.select(&session);
-            }
-        }
         app
     }
 
@@ -144,15 +132,17 @@ impl App {
         self.warnings = listing.warnings;
 
         if let Some(key) = &self.selected
-            && !self.sessions.iter().any(|s| &s.key() == key) {
-                self.selected = None;
-                self.detail = None;
-            }
+            && !self.sessions.iter().any(|s| &s.key() == key)
+        {
+            self.selected = None;
+            self.detail = None;
+        }
 
         if let Some(project) = &self.project_filter
-            && !self.sessions.iter().any(|s| &s.project == project) {
-                self.project_filter = None;
-            }
+            && !self.sessions.iter().any(|s| &s.project == project)
+        {
+            self.project_filter = None;
+        }
 
         let sessions = &self.sessions;
         self.checked
@@ -278,17 +268,6 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.ensure_detail();
         let ctx = ui.ctx().clone();
-
-        if let Ok(path) = std::env::var("CHATHIST_SCREENSHOT") {
-            self.frames += 1;
-            if self.frames == 40 {
-                let path = path.clone();
-                ctx.request_screenshot(move |image| write_ppm(&path, &image));
-            }
-            if self.frames < 80 {
-                ctx.request_repaint();
-            }
-        }
 
         if self.confirm.is_none()
             && self.selecting
@@ -828,10 +807,9 @@ impl eframe::App for App {
         if reload_detail {
             self.detail = None;
         }
-        if ask_trash
-            && let Some(key) = &self.selected {
-                self.confirm = Some(Confirm::One(key.clone()));
-            }
+        if ask_trash && let Some(key) = &self.selected {
+            self.confirm = Some(Confirm::One(key.clone()));
+        }
 
         if let Some(confirm) = self.confirm.clone() {
             let (heading, lines, extra, keys) = match &confirm {
@@ -1385,13 +1363,4 @@ fn body_job(text: &str, size: f32, color: Color32) -> egui::text::LayoutJob {
         },
     );
     job
-}
-
-fn write_ppm(path: &str, image: &egui::ColorImage) {
-    let [w, h] = image.resolution();
-    let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
-    for pixel in image.pixels() {
-        out.extend_from_slice(&[pixel.r(), pixel.g(), pixel.b()]);
-    }
-    let _ = std::fs::write(path, out);
 }

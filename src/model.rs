@@ -100,11 +100,12 @@ pub fn push_text(messages: &mut Vec<Message>, role: Role, text: &str) {
     // system entries are separate turns and must stay separate.
     if role == Role::Assistant
         && let Some(last) = messages.last_mut()
-            && last.role == role {
-                last.text.push_str("\n\n");
-                last.text.push_str(text);
-                return;
-            }
+        && last.role == role
+    {
+        last.text.push_str("\n\n");
+        last.text.push_str(text);
+        return;
+    }
     messages.push(Message {
         role,
         text: text.to_string(),

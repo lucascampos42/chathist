@@ -195,13 +195,14 @@ fn printable_runs(bytes: &[u8]) -> Vec<String> {
 
 fn push_run(runs: &mut Vec<String>, current: &mut Vec<u8>, min: usize) {
     if current.len() >= min
-        && let Ok(text) = std::str::from_utf8(current) {
-            let text = text.trim();
-            // Require prose: filters ids, hex/base64 blobs and tool names.
-            if text.len() >= min && text.contains(' ') && !text.contains('\u{FFFD}') {
-                runs.push(text.to_string());
-            }
+        && let Ok(text) = std::str::from_utf8(current)
+    {
+        let text = text.trim();
+        // Require prose: filters ids, hex/base64 blobs and tool names.
+        if text.len() >= min && text.contains(' ') && !text.contains('\u{FFFD}') {
+            runs.push(text.to_string());
         }
+    }
     current.clear();
 }
 
@@ -282,12 +283,14 @@ fn file_uri_to_path(uri: &str) -> String {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len()
-            && let Ok(b) = u8::from_str_radix(&raw[i + 1..i + 3], 16) {
-                out.push(b);
-                i += 3;
-                continue;
-            }
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(b) = u8::from_str_radix(&raw[i + 1..i + 3], 16)
+        {
+            out.push(b);
+            i += 3;
+            continue;
+        }
         out.push(bytes[i]);
         i += 1;
     }
