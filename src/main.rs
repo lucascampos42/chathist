@@ -694,6 +694,9 @@ impl eframe::App for App {
                                 .truncate(),
                             );
                         });
+
+                        ui.add_space(14.0);
+                        reopen_row(ui, session, &mut self.status);
                     });
 
                 let rect = ui.max_rect();
@@ -1127,6 +1130,82 @@ fn checkbox(ui: &mut Ui, checked: bool) {
             Stroke::new(1.6, theme::BG),
         ));
     }
+}
+
+fn reopen_row(ui: &mut Ui, session: &Session, status: &mut String) {
+    let Some(command) = session.reopen_command() else {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("reabrir")
+                    .font(theme::ui(11.5))
+                    .color(theme::FAINT),
+            );
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new("sem comando — abra o app e use o histórico")
+                    .font(theme::ui(11.5))
+                    .color(theme::FAINT),
+            );
+        });
+        return;
+    };
+
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new("reabrir")
+                .font(theme::ui(11.5))
+                .color(theme::FAINT),
+        );
+        ui.add_space(4.0);
+
+        let reserved = 80.0;
+        let width = (ui.available_width() - reserved).max(120.0);
+        let command_response = ui
+            .allocate_ui_with_layout(
+                egui::vec2(width, 26.0),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    Frame::new()
+                        .fill(theme::PANEL)
+                        .stroke(Stroke::new(1.0, theme::HAIRLINE))
+                        .corner_radius(6)
+                        .inner_margin(Margin::symmetric(9, 5))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.add(
+                                Label::new(
+                                    RichText::new(&command)
+                                        .font(theme::mono(11.0))
+                                        .color(theme::DIM),
+                                )
+                                .truncate(),
+                            );
+                        });
+                },
+            )
+            .response
+            .interact(Sense::click())
+            .on_hover_text("Clique para copiar");
+
+        if command_response.clicked() {
+            ui.ctx().copy_text(command.clone());
+            *status = "Comando copiado".to_string();
+        }
+
+        let copy = Button::new(
+            RichText::new("Copiar")
+                .font(theme::ui(11.5))
+                .color(theme::DIM),
+        )
+        .fill(Color32::TRANSPARENT)
+        .stroke(Stroke::new(1.0, theme::HAIRLINE))
+        .corner_radius(6)
+        .min_size(egui::vec2(0.0, 26.0));
+        if ui.add(copy).clicked() {
+            ui.ctx().copy_text(command);
+            *status = "Comando copiado".to_string();
+        }
+    });
 }
 
 fn empty_detail(ui: &mut Ui) {

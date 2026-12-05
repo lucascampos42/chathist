@@ -42,6 +42,7 @@ pub fn source_color(source: Source) -> Color32 {
     match source {
         Source::OpenCode => Color32::from_rgb(0x7f, 0xb6, 0x9b),
         Source::Claude => Color32::from_rgb(0xd0, 0x8b, 0x6a),
+        Source::Codex => Color32::from_rgb(0x74, 0xb3, 0xb8),
         Source::Antigravity => Color32::from_rgb(0xa5, 0x94, 0xd6),
         Source::AntigravityIde => Color32::from_rgb(0x89, 0xa9, 0xcc),
     }

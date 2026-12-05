@@ -6,14 +6,16 @@ use chrono::Datelike;
 pub enum Source {
     OpenCode,
     Claude,
+    Codex,
     Antigravity,
     AntigravityIde,
 }
 
 impl Source {
-    pub const ALL: [Source; 4] = [
+    pub const ALL: [Source; 5] = [
         Source::OpenCode,
         Source::Claude,
+        Source::Codex,
         Source::Antigravity,
         Source::AntigravityIde,
     ];
@@ -22,6 +24,7 @@ impl Source {
         match self {
             Source::OpenCode => "OpenCode",
             Source::Claude => "Claude Code",
+            Source::Codex => "Codex",
             Source::Antigravity => "Antigravity",
             Source::AntigravityIde => "Antigravity IDE",
         }
@@ -32,6 +35,7 @@ impl Source {
         match self {
             Source::OpenCode => "opencode",
             Source::Claude => "claude",
+            Source::Codex => "codex",
             Source::Antigravity => "antigravity",
             Source::AntigravityIde => "antigravity-ide",
         }
@@ -187,6 +191,24 @@ impl Session {
         }
     }
 
+    /// Shell command that resumes this conversation in its original app.
+    /// Antigravity has no CLI resume, so it returns `None`.
+    pub fn reopen_command(&self) -> Option<String> {
+        let command = match self.source {
+            Source::OpenCode => format!("opencode --session {}", shell_quote(&self.id)),
+            Source::Claude => format!("claude --resume {}", shell_quote(&self.id)),
+            Source::Codex => format!("codex resume {}", shell_quote(&self.id)),
+            Source::Antigravity | Source::AntigravityIde => return None,
+        };
+
+        let project = self.project.trim();
+        if project.is_empty() {
+            Some(command)
+        } else {
+            Some(format!("cd {} && {command}", shell_quote(project)))
+        }
+    }
+
     pub fn project_name(&self) -> String {
         let trimmed = self.project.trim_end_matches('/');
         if let Ok(home) = std::env::var("HOME") {
@@ -200,5 +222,48 @@ impl Session {
         } else {
             name.to_string()
         }
+    }
+}
+
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session(source: Source, project: &str) -> Session {
+        Session {
+            source,
+            id: "abc-123".to_string(),
+            title: String::new(),
+            project: project.to_string(),
+            updated: 0,
+            preview: String::new(),
+        }
+    }
+
+    #[test]
+    fn quotes_paths_with_spaces() {
+        assert_eq!(
+            session(Source::Claude, "/tmp/my dir")
+                .reopen_command()
+                .unwrap(),
+            "cd '/tmp/my dir' && claude --resume 'abc-123'"
+        );
+    }
+
+    #[test]
+    fn omits_cd_without_project() {
+        assert_eq!(
+            session(Source::Codex, "").reopen_command().unwrap(),
+            "codex resume 'abc-123'"
+        );
+        assert!(
+            session(Source::Antigravity, "/tmp")
+                .reopen_command()
+                .is_none()
+        );
     }
 }

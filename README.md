@@ -1,6 +1,6 @@
 # chathist
 
-Leitor de histórico de chats locais para **OpenCode**, **Claude Code** e **Antigravity**.
+Leitor de histórico de chats locais para **OpenCode**, **Claude Code**, **Codex** e **Antigravity**.
 Lista as sessões, mostra a transcrição e move sessões para uma lixeira recuperável.
 
 ## Uso
@@ -22,6 +22,7 @@ cargo run -- --dump opencode/<id>   # transcrição completa no stdout
 |---|---|---|
 | OpenCode | `~/.local/share/opencode/opencode.db` | SQLite (`session_v2`, `session_message`, `session_part`) |
 | Claude Code | `~/.claude/projects/<projeto>/<id>.jsonl` | JSONL |
+| Codex | `~/.codex/sessions/AAAA/MM/DD/rollout-*.jsonl` (ou `$CODEX_HOME`) | JSONL |
 | Antigravity | `~/.gemini/antigravity/conversation_summaries.db` + `conversations/<id>.db` | SQLite |
 
 Tudo é aberto em modo somente leitura.
@@ -29,6 +30,20 @@ Tudo é aberto em modo somente leitura.
 O Antigravity não guarda o texto de forma legível: o índice FTS cobre só parte das
 conversas e as mais antigas perderam o banco bruto. A ordem de fallback é
 FTS → varredura de strings no blob protobuf → preview do índice.
+
+## Reabrir
+
+No topo do detalhe aparece o comando que retoma a conversa no app original,
+com um botão **Copiar** (clicar na barra do comando também copia):
+
+| App | Comando |
+|---|---|
+| OpenCode | `cd <projeto> && opencode --session <id>` |
+| Claude Code | `cd <projeto> && claude --resume <id>` |
+| Codex | `cd <projeto> && codex resume <id>` |
+
+O Antigravity não tem linha de comando para retomar uma conversa; nesse caso
+o app mostra um aviso em vez do comando.
 
 ## Exclusão
 
@@ -53,4 +68,4 @@ no lado direito de cada linha da lista.
 
 ## Estado
 
-MVP. Escopo atual: listar, filtrar por app/texto, ver transcrição, excluir uma ou várias.
+MVP. Escopo atual: listar, filtrar por app/texto, ver transcrição, copiar o comando de reabertura, excluir uma ou várias.
