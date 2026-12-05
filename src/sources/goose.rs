@@ -59,7 +59,7 @@ pub fn list() -> Result<Vec<Session>> {
         let title = if !name.is_empty() {
             name.to_string()
         } else if preview.is_empty() {
-            format!("sessão {}", &id[..id.len().min(8)])
+            format!("sessão {}", id.chars().take(8).collect::<String>())
         } else {
             truncate(&preview, 120)
         };

@@ -56,7 +56,25 @@ pub fn detail_text(session: &Session) -> Result<String> {
     Ok(transcript(&detail(session)?))
 }
 
+/// Move a conversa para a lixeira. O snapshot só passa a valer (e aparece na
+/// lixeira) depois que a remoção no app de origem deu certo; em falha, some.
 pub fn trash(session: &Session) -> Result<PathBuf> {
+    let result = trash_source(session);
+    let pending = pending_snapshot(session)?;
+    match result {
+        Ok(tmp) => {
+            let done = tmp.with_extension("");
+            std::fs::rename(&tmp, &done)?;
+            Ok(done)
+        }
+        Err(err) => {
+            let _ = std::fs::remove_file(&pending);
+            Err(err)
+        }
+    }
+}
+
+fn trash_source(session: &Session) -> Result<PathBuf> {
     match session.source {
         crate::model::Source::OpenCode => opencode::trash(session),
         crate::model::Source::Claude => claude::trash(session),

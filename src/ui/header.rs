@@ -98,7 +98,24 @@ impl App {
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_space(22.0);
+                        ui.label(
+                            RichText::new(VERSION)
+                                .font(theme::mono(11.5))
+                                .color(theme::faint()),
+                        );
+                        let update = self.update.lock().ok().and_then(|u| u.clone());
+                        if let Some(release) = update {
+                            ui.add_space(10.0);
+                            ui.hyperlink_to(
+                                RichText::new(format!("↑ nova versão {}", release.tag))
+                                    .font(theme::ui(12.0))
+                                    .color(theme::accent()),
+                                release.url,
+                            )
+                            .on_hover_text("Abrir a página do release no GitHub");
+                        }
                         if !self.warnings.is_empty() {
+                            ui.add_space(12.0);
                             ui.add(
                                 Label::new(
                                     RichText::new(format!(

@@ -4,6 +4,8 @@ on:
   push:
     branches: [master]
   pull_request:
+  # O release.yml chama este workflow antes de compilar: nada sai sem teste.
+  workflow_call:
 
 env:
   CARGO_TERM_COLOR: always

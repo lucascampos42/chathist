@@ -8,6 +8,7 @@ mod settings;
 mod sources;
 mod theme;
 mod ui;
+mod update;
 
 use eframe::egui;
 

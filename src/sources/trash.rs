@@ -106,6 +106,27 @@ pub fn purge(entry: &TrashEntry) -> Result<()> {
     Ok(())
 }
 
+/// Caminho do snapshot ainda não efetivado de uma conversa.
+pub fn pending_snapshot(session: &Session) -> Result<PathBuf> {
+    Ok(trash_root()?
+        .join(session.source.key())
+        .join(format!("{}.json.tmp", safe_name(&session.id))))
+}
+
+/// Move um arquivo, com cópia + remoção quando `rename` não serve (outro disco).
+/// Se a remoção da origem falhar, apaga a cópia: o arquivo nunca fica duplicado.
+pub fn move_file(from: &std::path::Path, to: &std::path::Path) -> Result<()> {
+    if std::fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    std::fs::copy(from, to).with_context(|| format!("copiar {}", from.display()))?;
+    if let Err(err) = std::fs::remove_file(from) {
+        let _ = std::fs::remove_file(to);
+        return Err(err).with_context(|| format!("remover {}", from.display()));
+    }
+    Ok(())
+}
+
 /// Writes a self-contained JSON snapshot (metadata + full transcript) so a
 /// deletion is recoverable by hand even when the original store is gone.
 pub fn export_snapshot(
@@ -116,7 +137,9 @@ pub fn export_snapshot(
     let dir = trash_root()?.join(session.source.key());
     std::fs::create_dir_all(&dir).with_context(|| format!("criar {}", dir.display()))?;
 
-    let path = dir.join(format!("{}.json", safe_name(&session.id)));
+    // Fica como `.json.tmp` (fora da listagem) até a remoção no app dar certo;
+    // `sources::trash` efetiva ou apaga.
+    let path = pending_snapshot(session)?;
     let payload = serde_json::json!({
         "app": "chathist",
         "format": 1,

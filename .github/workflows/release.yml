@@ -12,7 +12,11 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   linux:
+    needs: ci
     runs-on: ubuntu-22.04 # glibc mais antiga: roda em mais distros
     steps:
       - uses: actions/checkout@v4
@@ -37,9 +41,16 @@ jobs:
           cp -r assets/icons $app/usr/share/
           cp assets/icons/hicolor/256x256/apps/chathist.png $app/chathist.png
           ln -s usr/bin/chathist $app/AppRun
-          wget -q https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
-          chmod +x appimagetool-x86_64.AppImage
-          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool-x86_64.AppImage $app chathist-linux-x86_64.AppImage
+          # Versões fixas e conferidas por SHA-256 (nada de "continuous").
+          # Para atualizar: baixe, rode sha256sum e troque versão e hash juntos.
+          wget -q -O appimagetool https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          wget -q -O runtime https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+          sha256sum -c - <<'SUMS'
+          ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool
+          2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  runtime
+          SUMS
+          chmod +x appimagetool
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool --runtime-file runtime $app chathist-linux-x86_64.AppImage
       - uses: actions/upload-artifact@v4
         with:
           name: linux
@@ -48,6 +59,7 @@ jobs:
             chathist-linux-x86_64.AppImage
 
   windows:
+    needs: ci
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -66,6 +78,7 @@ jobs:
           path: chathist-windows-x64.zip
 
   macos:
+    needs: ci
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

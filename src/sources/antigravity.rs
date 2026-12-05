@@ -79,7 +79,7 @@ fn list_store(source: Source, store: &Path) -> Result<Vec<Session>> {
         let preview = preview.trim().to_string();
         let title = if title.trim().is_empty() {
             if preview.is_empty() {
-                format!("conversa {}", &id[..id.len().min(8)])
+                format!("conversa {}", id.chars().take(8).collect::<String>())
             } else {
                 truncate(&preview, 120)
             }
@@ -242,22 +242,8 @@ pub fn trash(session: &Session) -> Result<PathBuf> {
     }
     let snapshot = export_snapshot(session, &transcript(&messages), &restore)?;
 
-    // Keep the raw conversation database next to the JSON snapshot.
-    let raw = store
-        .join("conversations")
-        .join(format!("{}.db", session.id));
-    if raw.exists() {
-        let dir = super::trash_root()?.join(session.source.key());
-        std::fs::create_dir_all(&dir)?;
-        let target = dir.join(format!("{}.db", safe_name(&session.id)));
-        if std::fs::rename(&raw, &target).is_err() {
-            std::fs::copy(&raw, &target)?;
-            std::fs::remove_file(&raw)?;
-        }
-    }
-
     // Remove it from the index so the app stops listing the conversation.
-    let path = store.join("conversation_summaries.db");
+    let path = index_path;
     let conn = Connection::open(&path)
         .with_context(|| format!("abrir {} para escrita", path.display()))?;
     let tx = conn.unchecked_transaction()?;
@@ -273,7 +259,23 @@ pub fn trash(session: &Session) -> Result<PathBuf> {
         "DELETE FROM conversation_summaries WHERE conversation_id = ?1",
         [&session.id],
     )?;
-    tx.commit()?;
+
+    // Banco bruto vai para o lado do snapshot ainda com a transação aberta: se
+    // mover falhar, o índice não muda; se o commit falhar, o arquivo volta.
+    let mut moved = None;
+    if raw_path.exists() {
+        let dir = super::trash_root()?.join(session.source.key());
+        std::fs::create_dir_all(&dir)?;
+        let target = dir.join(format!("{}.db", safe_name(&session.id)));
+        super::move_file(&raw_path, &target)?;
+        moved = Some(target);
+    }
+    if let Err(err) = tx.commit() {
+        if let Some(target) = moved {
+            let _ = super::move_file(&target, &raw_path);
+        }
+        return Err(err.into());
+    }
 
     Ok(snapshot)
 }

@@ -91,7 +91,7 @@ impl App {
                             }
                         } else if !focused {
                             let galley = ui.painter().layout_no_wrap(
-                                "Ctrl F".to_string(),
+                                format!("{CMD_KEY} F"),
                                 theme::mono(10.5),
                                 theme::faint(),
                             );
@@ -113,7 +113,8 @@ impl App {
                 });
             });
 
-        let shortcut = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F));
+        let shortcut = !self.modal_open()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F));
         if shortcut {
             ui.memory_mut(|m| m.request_focus(id));
         }
@@ -125,9 +126,9 @@ impl App {
         let mut toggle_now: Option<String> = None;
         let mut trash_now: Option<String> = None;
 
-        egui::Panel::left("list")
+        let panel = egui::Panel::left("list")
             .resizable(true)
-            .default_size(428.0)
+            .default_size(self.saved.list_width.unwrap_or(428.0))
             .min_size(344.0)
             .max_size(600.0)
             .frame(Frame::new().fill(theme::panel()).inner_margin(Margin::ZERO))
@@ -489,6 +490,7 @@ impl App {
                     Stroke::new(1.0, theme::hairline()),
                 );
             });
+        self.list_width = panel.response.rect.width();
 
         self.hovered = hover_now;
         if let Some(key) = toggle_now {
@@ -632,7 +634,7 @@ pub(crate) fn session_row(
     ui.painter().hline(
         response.rect.x_range(),
         response.rect.bottom(),
-        Stroke::new(1.0, Color32::from_rgba_unmultiplied(0x23, 0x28, 0x31, 150)),
+        Stroke::new(1.0, theme::hairline()),
     );
 
     let response = response.interact(Sense::click()).on_hover_text(format!(

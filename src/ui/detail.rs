@@ -177,7 +177,7 @@ impl App {
                                 ui.add_space(18.0);
                                 match &self.detail {
                                     Some(detail) if detail.key == session.key() => {
-                                        let needle = self.filter.trim().to_lowercase();
+                                        let needle = crate::search::fold(self.filter.trim());
                                         let hits: usize = detail
                                             .messages
                                             .iter()

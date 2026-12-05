@@ -34,6 +34,15 @@ impl Source {
     }
 
     /// Stable key used for trash folders and the export manifest.
+    /// Apps que guardam as conversas em SQLite: com o app aberto, o banco pode
+    /// estar travado ou ser reescrito por cima da nossa mudança.
+    pub fn uses_sqlite(self) -> bool {
+        matches!(
+            self,
+            Source::OpenCode | Source::Goose | Source::Antigravity | Source::AntigravityIde
+        )
+    }
+
     pub fn key(self) -> &'static str {
         match self {
             Source::OpenCode => "opencode",

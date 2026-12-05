@@ -16,6 +16,12 @@ pub struct Settings {
     pub period: String,
     /// Largura e altura em pontos, como o egui informa.
     pub window: Option<[f32; 2]>,
+    /// Chave de [`SortBy`](crate::filters::SortBy).
+    pub sort: String,
+    /// Largura do painel da lista, em pontos.
+    pub list_width: Option<f32>,
+    /// Consulta o GitHub ao abrir para avisar de versão nova.
+    pub check_updates: bool,
 }
 
 impl Default for Settings {
@@ -26,6 +32,9 @@ impl Default for Settings {
             project: None,
             period: "any".to_string(),
             window: None,
+            sort: "recent".to_string(),
+            list_width: None,
+            check_updates: true,
         }
     }
 }
@@ -48,7 +57,10 @@ impl Settings {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        std::fs::write(&path, serde_json::to_vec_pretty(self)?)?;
+        // Grava ao lado e troca: um crash no meio não deixa o JSON truncado.
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
+        std::fs::rename(&tmp, &path)?;
         Ok(())
     }
 }
@@ -70,6 +82,9 @@ mod tests {
             project: Some("/tmp/projeto".to_string()),
             period: "week".to_string(),
             window: Some([1100.0, 700.0]),
+            sort: "name".to_string(),
+            list_width: Some(400.0),
+            check_updates: false,
         };
         let json = serde_json::to_string(&settings).unwrap();
         assert_eq!(serde_json::from_str::<Settings>(&json).unwrap(), settings);

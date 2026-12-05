@@ -72,10 +72,7 @@ pub fn trash(session: &Session) -> Result<PathBuf> {
     std::fs::create_dir_all(&dir)?;
     let target = dir.join(&kept);
 
-    if std::fs::rename(&source, &target).is_err() {
-        std::fs::copy(&source, &target)?;
-        std::fs::remove_file(&source)?;
-    }
+    super::move_file(&source, &target)?;
 
     Ok(snapshot)
 }
@@ -148,7 +145,7 @@ fn read_session(path: &Path) -> Option<Session> {
         .map(|message| truncate(&message.text, 120))
         .unwrap_or_default();
     let title = if preview.is_empty() {
-        format!("conversa {}", &id[..id.len().min(8)])
+        format!("conversa {}", id.chars().take(8).collect::<String>())
     } else {
         preview.clone()
     };

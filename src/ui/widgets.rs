@@ -5,6 +5,13 @@ use egui::{Color32, Response, RichText, Sense, Stroke, StrokeKind, Ui};
 
 use crate::theme;
 
+/// Nome da tecla de comando como o sistema mostra: ⌘ no macOS, Ctrl no resto.
+pub(crate) const CMD_KEY: &str = if cfg!(target_os = "macos") {
+    "⌘"
+} else {
+    "Ctrl"
+};
+
 /// Etiqueta arredondada com texto pequeno, na altura do texto.
 pub(crate) fn pill(ui: &mut Ui, text: &str, color: Color32, fill: Color32) {
     let galley = ui

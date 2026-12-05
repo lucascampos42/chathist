@@ -89,6 +89,22 @@ impl SortBy {
         }
     }
 
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            SortBy::Recent => "recent",
+            SortBy::Oldest => "oldest",
+            SortBy::Name => "name",
+            SortBy::Longest => "longest",
+        }
+    }
+
+    pub(crate) fn from_key(key: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|s| s.key() == key)
+            .unwrap_or(SortBy::Recent)
+    }
+
     pub(crate) fn by_date(self) -> bool {
         matches!(self, SortBy::Recent | SortBy::Oldest)
     }

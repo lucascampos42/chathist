@@ -67,6 +67,10 @@ pub(crate) struct App {
     pub(crate) indexed: Option<u64>,
     pub(crate) saved: settings::Settings,
     pub(crate) last_save: Instant,
+    /// Largura atual do painel da lista, lida a cada quadro.
+    pub(crate) list_width: f32,
+    /// Versão nova encontrada no GitHub, preenchida em segundo plano.
+    pub(crate) update: Arc<Mutex<Option<crate::update::Release>>>,
 }
 
 impl App {
@@ -106,9 +110,15 @@ impl App {
             ctx: cc.egui_ctx.clone(),
             index: Arc::new(Mutex::new(HashMap::new())),
             counts: Arc::new(Mutex::new(HashMap::new())),
-            sort: SortBy::Recent,
+            sort: SortBy::from_key(&settings.sort),
+            list_width: settings.list_width.unwrap_or(428.0),
             index_epoch: Arc::new(AtomicU64::new(0)),
             indexed: None,
+            update: if settings.check_updates {
+                crate::update::spawn(cc.egui_ctx.clone())
+            } else {
+                Arc::new(Mutex::new(None))
+            },
             saved: settings,
             last_save: Instant::now(),
         };
@@ -180,7 +190,7 @@ impl App {
                 // Publica cada conversa assim que lê, para a busca funcionar
                 // mesmo quando uma fonte lenta ainda está sendo lida.
                 if let Ok(mut guard) = index.lock() {
-                    guard.insert(session.key(), text.to_lowercase());
+                    guard.insert(session.key(), crate::search::fold(&text));
                 }
                 if let Ok(mut guard) = counts.lock() {
                     guard.insert(session.key(), count);
@@ -206,7 +216,19 @@ impl App {
             ),
             project: self.project_filter.clone(),
             period: self.period.key().to_string(),
-            window: Some(self.ctx.input(|i| i.content_rect().size()).into()),
+            // Maximizada ou em tela cheia, guarda o último tamanho "normal": ao
+            // reabrir sem maximizar, a janela não nasce do tamanho da tela.
+            window: if self.ctx.input(|i| {
+                let vp = i.viewport();
+                vp.maximized == Some(true) || vp.fullscreen == Some(true)
+            }) {
+                self.saved.window
+            } else {
+                Some(self.ctx.input(|i| i.content_rect().size()).into())
+            },
+            sort: self.sort.key().to_string(),
+            list_width: Some(self.list_width.round()),
+            check_updates: self.saved.check_updates,
         }
     }
 
@@ -279,7 +301,7 @@ impl App {
     }
 
     pub(crate) fn filtered(&self) -> Vec<usize> {
-        let needle = self.filter.trim().to_lowercase();
+        let needle = crate::search::fold(self.filter.trim());
         let now = chrono::Local::now();
         let index = self.index.lock().ok();
         let mut list = self
@@ -327,6 +349,11 @@ impl App {
 
     /// ↑/↓ percorrem a lista e abrem a conversa; com a busca em foco, ↓ entra
     /// na lista. No modo de seleção, Enter marca ou desmarca a conversa atual.
+    /// Algum diálogo aberto: atalhos globais ficam desligados.
+    pub(crate) fn modal_open(&self) -> bool {
+        self.help || self.confirm.is_some() || self.purge.is_some() || self.empty_trash
+    }
+
     pub(crate) fn keyboard_nav(&mut self, ctx: &egui::Context) {
         if self.trash
             || self.help
@@ -407,8 +434,9 @@ impl App {
             .filter(|s| !s.project.trim().is_empty())
             .map(|s| (s.project.clone(), s.project_name()))
             .collect();
-        projects.sort_by_key(|a| a.1.to_lowercase());
+        projects.sort_by(|a, b| (a.1.to_lowercase(), &a.0).cmp(&(b.1.to_lowercase(), &b.0)));
         projects.dedup_by(|a, b| a.0 == b.0);
+        disambiguate_projects(&mut projects);
         projects
     }
 
@@ -446,20 +474,24 @@ impl App {
         // shortcut: one open/transaction per session; batch if bulk deletes get slow.
         let mut moved = 0usize;
         let mut failures = 0usize;
+        let mut first_error: Option<String> = None;
         for key in keys {
             let Some(session) = self.sessions.iter().find(|s| s.key() == key).cloned() else {
                 continue;
             };
             match sources::trash(&session) {
                 Ok(_) => moved += 1,
-                Err(_) => failures += 1,
+                Err(err) => {
+                    failures += 1;
+                    first_error
+                        .get_or_insert_with(|| format!("{}: {err:#}", session.title_or_id()));
+                }
             }
         }
 
-        self.status = if failures == 0 {
-            format!("{moved} conversa(s) movida(s) para a lixeira")
-        } else {
-            format!("{moved} movida(s), {failures} falha(s)")
+        self.status = match first_error {
+            None => format!("{moved} conversa(s) movida(s) para a lixeira"),
+            Some(error) => format!("{moved} movida(s), {failures} falha(s). Primeira: {error}"),
         };
         self.selected = None;
         self.detail = None;
@@ -499,26 +531,23 @@ impl eframe::App for App {
             }
         }
 
-        if ctx.input(|i| i.key_pressed(egui::Key::F1)) {
+        let other_modal = self.confirm.is_some() || self.purge.is_some() || self.empty_trash;
+        if !other_modal && ctx.input(|i| i.key_pressed(egui::Key::F1)) {
             self.help = !self.help;
         }
         if self.help {
             self.show_help(&ctx);
         }
 
-        if !self.help
-            && self.confirm.is_none()
-            && self.selecting
-            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
-        {
+        // Esc na busca só limpa a busca; não sai do modo nem da lixeira.
+        let escape = !self.modal_open()
+            && !ctx.text_edit_focused()
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        if escape && self.selecting {
             self.exit_selecting();
         }
 
-        if !self.help
-            && self.confirm.is_none()
-            && self.trash
-            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
-        {
+        if escape && !self.selecting && self.trash {
             self.trash = false;
             self.trash_selected = None;
         }
@@ -565,5 +594,44 @@ pub(crate) fn theme_preference(key: &str) -> egui::ThemePreference {
         "light" => egui::ThemePreference::Light,
         "dark" => egui::ThemePreference::Dark,
         _ => egui::ThemePreference::System,
+    }
+}
+
+/// Dois projetos com o mesmo nome em pastas diferentes ganham o pai no rótulo
+/// (`work/app` e `pessoal/app`), para não ficarem idênticos no filtro.
+pub(crate) fn disambiguate_projects(projects: &mut [(String, String)]) {
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    for (_, label) in projects.iter() {
+        *seen.entry(label.clone()).or_default() += 1;
+    }
+    for (path, label) in projects.iter_mut() {
+        if seen.get(label.as_str()).copied().unwrap_or(0) < 2 {
+            continue;
+        }
+        let parent = std::path::Path::new(path.trim_end_matches(['/', '\\']))
+            .parent()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned());
+        if let Some(parent) = parent {
+            *label = format!("{parent}/{label}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_name_projects_get_parent() {
+        let mut list = vec![
+            ("/a/work/app".to_string(), "app".to_string()),
+            ("/a/home/app".to_string(), "app".to_string()),
+            ("/a/solo".to_string(), "solo".to_string()),
+        ];
+        disambiguate_projects(&mut list);
+        assert_eq!(list[0].1, "work/app");
+        assert_eq!(list[1].1, "home/app");
+        assert_eq!(list[2].1, "solo");
     }
 }

@@ -192,10 +192,15 @@ impl App {
                         .min_size(egui::vec2(0.0, 30.0));
                         if ui
                             .add(restore)
-                            .on_hover_text(format!(
-                                "Devolver a conversa ao {}",
-                                entry.source.label()
-                            ))
+                            .on_hover_text(if entry.source.uses_sqlite() {
+                                format!(
+                                    "Devolver a conversa ao {0}. Feche o {0} antes: \
+                                     ele guarda as conversas num banco SQLite que pode estar em uso.",
+                                    entry.source.label()
+                                )
+                            } else {
+                                format!("Devolver a conversa ao {}", entry.source.label())
+                            })
                             .clicked()
                         {
                             self.restore_entry(&entry);
@@ -203,6 +208,23 @@ impl App {
                     });
                 });
 
+                if entry.source.uses_sqlite() {
+                    ui.add_space(6.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), 16.0),
+                        Layout::right_to_left(Align::Center),
+                        |ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "Feche o {} antes de restaurar",
+                                entry.source.label()
+                            ))
+                            .font(theme::ui(11.5))
+                            .color(theme::faint()),
+                        );
+                    },
+                    );
+                }
                 ui.add_space(10.0);
                 ui.add(
                     Label::new(
@@ -352,7 +374,7 @@ pub(crate) fn trash_row(ui: &mut Ui, entry: &TrashEntry, selected: bool) -> Resp
     ui.painter().hline(
         response.rect.x_range(),
         response.rect.bottom(),
-        Stroke::new(1.0, Color32::from_rgba_unmultiplied(0x23, 0x28, 0x31, 150)),
+        Stroke::new(1.0, theme::hairline()),
     );
 
     response.interact(Sense::click()).on_hover_text(format!(

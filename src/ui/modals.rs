@@ -87,11 +87,14 @@ impl App {
                         );
                     }
                     ui.add_space(8.0);
+                    let place = crate::sources::trash_root()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_else(|_| "a lixeira do chathist".to_string());
                     ui.label(
-                        RichText::new(
-                            "As conversas são exportadas para ~/.local/share/chathist/trash \
-                             e removidas do app original. Feche o app original antes de confirmar.",
-                        )
+                        RichText::new(format!(
+                            "As conversas são exportadas para {place} \
+                             e removidas do app original. Feche o app original antes de confirmar."
+                        ))
                         .font(theme::ui(12.5))
                         .color(theme::dim()),
                     );
@@ -365,11 +368,7 @@ impl App {
 
     /// Janela de ajuda: o que o app faz e todos os atalhos de teclado.
     pub(crate) fn show_help(&mut self, ctx: &egui::Context) {
-        let cmd = if cfg!(target_os = "macos") {
-            "⌘"
-        } else {
-            "Ctrl"
-        };
+        let cmd = crate::ui::widgets::CMD_KEY;
         let features: [(&str, &str); 6] = [
             (
                 "Buscar e filtrar",

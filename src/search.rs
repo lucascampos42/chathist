@@ -2,29 +2,70 @@
 
 use crate::model::{Message, Role, Session};
 
-/// Título, projeto, id ou o texto da conversa (já em minúsculas).
+/// Letra sem acento: `ç` → `c`, `ã` → `a`. Cobre o Latin-1 e o Latin
+/// Extended-A, o que basta para português, espanhol, francês e afins.
+fn strip_accent(c: char) -> char {
+    match c {
+        'à'..='å' | 'ā' | 'ă' | 'ą' => 'a',
+        'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => 'c',
+        'è'..='ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => 'e',
+        'ì'..='ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' => 'i',
+        'ñ' | 'ń' | 'ņ' | 'ň' => 'n',
+        'ò'..='ö' | 'ø' | 'ō' | 'ŏ' | 'ő' => 'o',
+        'ù'..='ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => 'u',
+        'ý' | 'ÿ' => 'y',
+        'ś' | 'ş' | 'š' => 's',
+        'ź' | 'ż' | 'ž' => 'z',
+        'ğ' => 'g',
+        'ł' => 'l',
+        'ř' => 'r',
+        'ţ' | 'ť' => 't',
+        _ => c,
+    }
+}
+
+/// Texto normalizado para busca: minúsculas e sem acento ("Código" → "codigo").
+pub(crate) fn fold(text: &str) -> String {
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .map(strip_accent)
+        .collect()
+}
+
+/// Título, projeto, id ou o texto da conversa (`needle` e `text` já passados
+/// por [`fold`]).
 pub(crate) fn matches_query(session: &Session, needle: &str, text: Option<&String>) -> bool {
-    session.title.to_lowercase().contains(needle)
-        || session.project.to_lowercase().contains(needle)
-        || session.id.to_lowercase().contains(needle)
+    fold(&session.title).contains(needle)
+        || fold(&session.project).contains(needle)
+        || fold(&session.id).contains(needle)
         || text.is_some_and(|text| text.contains(needle))
 }
 
-/// Trechos de `text` que casam com `needle` (já em minúsculas), sem diferenciar
-/// maiúsculas. Se a conversão mudar o tamanho do texto, não destaca nada.
+/// Trechos de `text` que casam com `needle` (já passado por [`fold`]), sem
+/// diferenciar maiúsculas nem acentos. Os intervalos são do texto original.
 pub(crate) fn match_ranges(text: &str, needle: &str) -> Vec<std::ops::Range<usize>> {
     if needle.is_empty() {
         return Vec::new();
     }
-    let lower = text.to_lowercase();
-    if lower.len() != text.len() {
-        return Vec::new();
+    // Para cada byte do texto normalizado, onde começa e termina o caractere
+    // original que o gerou.
+    let mut folded = String::with_capacity(text.len());
+    let mut origin: Vec<(usize, usize)> = Vec::with_capacity(text.len());
+    for (start, c) in text.char_indices() {
+        let end = start + c.len_utf8();
+        for lower in c.to_lowercase().map(strip_accent) {
+            folded.push(lower);
+            origin.extend(std::iter::repeat_n((start, end), lower.len_utf8()));
+        }
     }
-    lower
-        .match_indices(needle)
-        .map(|(start, found)| start..start + found.len())
-        .filter(|r| text.is_char_boundary(r.start) && text.is_char_boundary(r.end))
-        .collect()
+    let mut out: Vec<std::ops::Range<usize>> = Vec::new();
+    for (at, found) in folded.match_indices(needle) {
+        let range = origin[at].0..origin[at + found.len() - 1].1;
+        if out.last().is_none_or(|last| last.end <= range.start) {
+            out.push(range);
+        }
+    }
+    out
 }
 
 /// Rebuilds messages from the plain transcript kept in a trash snapshot.
@@ -105,7 +146,19 @@ mod tests {
             vec![0..4, 22..26]
         );
         assert!(match_ranges("abc", "").is_empty());
-        assert_eq!(match_ranges("Ação ação", "ação"), vec![0..6, 7..13]);
+        assert_eq!(match_ranges("Ação ação", &fold("ação")), vec![0..6, 7..13]);
+    }
+
+    #[test]
+    fn ignores_accents() {
+        assert_eq!(fold("Código AÇÃO"), "codigo acao");
+        // "codigo" acha "Código" e o destaque cobre os bytes originais.
+        let text = "Veja o Código";
+        let ranges = match_ranges(text, &fold("codigo"));
+        assert_eq!(ranges, vec![7..14]);
+        assert_eq!(&text[ranges[0].clone()], "Código");
+        // E o contrário: buscar com acento acha sem acento.
+        assert_eq!(match_ranges("o codigo", &fold("código")), vec![2..8]);
     }
 
     #[test]

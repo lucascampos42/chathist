@@ -25,7 +25,8 @@ tudo numa lista só, ordenada pela última atividade.
 ### O que ele faz
 
 - 🔎 **Encontra rápido**: busca no título, no projeto, no id e no texto da conversa,
-  com filtro por app e por projeto.
+  sem ligar para maiúsculas nem acentos (`codigo` acha `código`), com filtro por app,
+  período e projeto.
 - 📖 **Mostra a conversa inteira**: lê a transcrição completa da sessão, inclusive
   de bancos que o próprio app não deixa ler com facilidade, como o do Antigravity.
 - ↩️ **Retoma onde parou**: gera o comando que reabre a conversa no app de origem
@@ -33,8 +34,9 @@ tudo numa lista só, ordenada pela última atividade.
 - 🗑️ **Limpa sem medo**: exclui uma conversa, várias ou um projeto inteiro. Nada some
   na hora: tudo vai para uma lixeira com a transcrição salva em JSON, onde dá para
   reler, restaurar no app de origem, apagar de vez ou esvaziar depois.
-- 🔒 **Local e somente leitura**: não manda nada para a rede e não altera os dados
-  dos apps, a não ser quando você exclui algo.
+- 🔒 **Local e somente leitura**: suas conversas nunca saem da máquina e os dados
+  dos apps só mudam quando você exclui algo. A única conexão é uma consulta aos
+  releases do GitHub ao abrir, para avisar de versão nova (dá para desligar).
 - 💻 **Multiplataforma**: Linux, macOS e Windows, com interface gráfica e um modo de
   linha de comando para scripts (`--list`, `--dump`).
 
@@ -201,13 +203,14 @@ cargo run --release
 Ou, sem abrir a janela:
 
 ```sh
-cargo run -- --list                 # uma linha por sessão (tsv)
+cargo run -- --list                 # uma linha por sessão (tsv), chave na 1ª coluna
 cargo run -- --dump opencode/<id>   # transcrição completa no stdout
 ```
 
-A chave do `--dump` é `<app>/<id>`, com `<app>` em `opencode`, `claude`, `codex`,
-`goose`, `antigravity` ou `antigravity-ide` (a primeira coluna do `--list`; o id
-não aparece na listagem, use o id da sessão no app original).
+A primeira coluna do `--list` é a chave que o `--dump` usa: `<app>/<id>`, com `<app>`
+em `opencode`, `claude`, `codex`, `goose`, `antigravity` ou `antigravity-ide`. As
+demais colunas são app, data, projeto e título. `--help` e `--version` também
+funcionam; opção desconhecida sai com código 2.
 
 ```sh
 # exemplo
@@ -293,6 +296,13 @@ projeto, data, id e todas as mensagens:
 O botão **?** no canto superior direito (ou `F1`) abre uma janela com as funções do
 app e todos os atalhos de teclado.
 
+## Atualizações
+
+Ao abrir, o app consulta a lista de releases públicos no GitHub (sem enviar nenhum
+dado seu) e, se houver versão mais nova, mostra **↑ nova versão** no rodapé, com link
+para o download. Versões beta só avisam de outras betas enquanto você estiver numa.
+Para desligar, ponha `"check_updates": false` no arquivo de preferências.
+
 ## Tema
 
 O seletor no canto superior direito alterna entre **Sistema**, **Claro** e **Escuro**.
@@ -301,7 +311,8 @@ informa o tema). A escolha fica salva para a próxima vez.
 
 ## Preferências
 
-Tema, apps ligados, projeto, período e tamanho da janela ficam em
+Tema, apps ligados, projeto, período, ordenação, largura da lista e tamanho da janela
+(o tamanho normal, não o maximizado) ficam em
 `~/.local/share/chathist/settings.json` (macOS: `~/Library/Application Support/chathist/settings.json`;
 Windows: `%APPDATA%\chathist\settings.json`). Apagar o arquivo volta aos padrões. A
 busca digitada não é salva.
@@ -370,7 +381,7 @@ MVP. Escopo atual: listar, filtrar por app, projeto e texto, ver transcrição, 
 ```
 src/
 ├── main.rs          # inicia o app
-├── cli.rs           # --list e --dump
+├── cli.rs           # --list, --dump, --help e --version
 ├── app.rs           # estado do app, recarga, índice da busca, teclado
 ├── filters.rs       # período e ordenação
 ├── search.rs        # casamento da busca e destaque
