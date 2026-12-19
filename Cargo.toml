@@ -14,7 +14,7 @@ chrono = "0.4.45"
 directories = "6.0.0"
 eframe = "0.38.0"
 egui = "0.38.0"
-rusqlite = { version = "0.43.0", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 semver = "1.0.28"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
